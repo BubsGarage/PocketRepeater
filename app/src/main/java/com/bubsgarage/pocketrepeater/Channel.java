@@ -100,6 +100,11 @@ final class Channel {
      * @param rxOnly  disable transmit (e.g. GMRS on a ham-only radio)
      */
     void program(Repeater r, String power, boolean tsql, boolean rxOnly) {
+        program(r, r.channelName(), power, tsql, rxOnly);
+    }
+
+    /** Same, with the name to show on the radio (up to 10 characters). */
+    void program(Repeater r, String name, String power, boolean tsql, boolean rxOnly) {
         rxMod = 0;
         txMod = 0;
         rxHz = r.outHz;
@@ -116,7 +121,7 @@ final class Channel {
         fixedFreq = false;
         fixedBandwidth = false;
         fixedTxPower = false;
-        setName(r.channelName());
+        setName(name == null || name.trim().isEmpty() ? r.channelName() : name.trim());
     }
 
     String name() {

@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.2.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.2.1 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
@@ -13,7 +13,7 @@
   - Location: phone GPS, grid square, lat/lon, or a town from the list
   - Ham bands (2M, 1.25M, 70CM) or **GMRS**, radius 5-200 mi/km, FM only
   - Nearest first, with distance, direction, offset and tone
-- **Mark** the repeaters you want, then **push** them into the radio starting at any channel
+- **Mark** the repeaters you want, **name** them (up to 10 characters, or keep the callsign), then **push** them into the radio starting at any channel
   - The radio is read and backed up again first, and every channel is read back to check it
 - **Restore** any backup, export backups as files
 - The HRL look: 44-column DOS screens, 14 themes, CRT scan lines

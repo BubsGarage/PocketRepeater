@@ -184,5 +184,20 @@ public class RepeatersTest {
         assertEquals(10720, t.rxSub);           // tone squelch
         assertTrue(t.txDisable);                 // receive only
         assertEquals("RX only", t.offset());
+
+        // custom name from the rename screen
+        c.program(r, "PALOMAR MT", "H", false, false);
+        assertEquals("PALOMAR MT", Channel.decode(c.encode(), 0, 25).name());
+        c.program(r, "  ", "H", false, false);           // blank -> callsign
+        assertEquals("W6NTC", Channel.decode(c.encode(), 0, 25).name());
+    }
+
+    @Test
+    public void names() {
+        assertTrue(Repeater.validName("PALOMAR"));
+        assertTrue(Repeater.validName("ESC 2M #1"));
+        assertFalse(Repeater.validName("ELEVENCHARS"));
+        assertFalse(Repeater.validName(""));
+        assertFalse(Repeater.validName("CAFÉ"));
     }
 }

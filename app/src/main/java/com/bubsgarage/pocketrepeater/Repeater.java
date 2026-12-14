@@ -54,6 +54,11 @@ final class Repeater {
         return txTone < 6700 ? t : "T" + t;
     }
 
+    /** True if a name fits the radio: 1-10 plain characters (letters, numbers, symbols, spaces). */
+    static boolean validName(String n) {
+        return n != null && !n.trim().isEmpty() && n.trim().length() <= 10 && n.matches("[\\x20-\\x7E]+");
+    }
+
     /** Name for the radio's 10-byte channel name. */
     String channelName() {
         String n = call.isEmpty() ? city : call;

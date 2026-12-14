@@ -162,6 +162,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private LocationListener gpsListener;
 
     private final StringBuilder log = new StringBuilder();
+    private SharedPreferences names;                   // repeater key -> channel name the user picked
 
     // ================================================================ lifecycle
 
@@ -169,6 +170,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        names = getSharedPreferences(PREFS + "_names", MODE_PRIVATE);
         theme = HrlTheme.byName(prefs.getString(KEY_THEME, HrlTheme.DEFAULT));
         crt = prefs.getBoolean(KEY_CRT, false);
         try {
@@ -1330,6 +1332,43 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         showMessage((added ? "Marked " : "Unmarked ") + r.call + "  ·  " + m.size() + " marked", added ? HOT : DIM);
     }
 
+    /** The name this repeater gets on the radio: the user's pick, or the callsign. */
+    private String nameFor(Repeater r) {
+        String n = names.getString(r.key(), "");
+        return Repeater.validName(n) ? n.trim() : r.channelName();
+    }
+
+    private boolean customName(Repeater r) {
+        return Repeater.validName(names.getString(r.key(), ""));
+    }
+
+    private void rename(Repeater r) {
+        String cur = customName(r) ? nameFor(r) : "";
+        textDialog("CHANNEL NAME", r.call + " " + r.freq() + (r.city.isEmpty() ? "" : " · " + r.city)
+                        + ". Up to 10 characters, shown on the radio. Leave blank to use " + r.channelName() + ".",
+                cur, false, v -> {
+                    String n = v.trim();
+                    if (n.isEmpty()) {
+                        names.edit().remove(r.key()).apply();
+                        render(false);
+                        showMessage("Using " + r.channelName(), HOT);
+                        return true;
+                    }
+                    if (n.length() > 10) {
+                        showMessage("Too long: " + n.length() + " characters, the radio holds 10", ALERT);
+                        return false;
+                    }
+                    if (!Repeater.validName(n)) {
+                        showMessage("Use plain letters, numbers and symbols", ALERT);
+                        return false;
+                    }
+                    names.edit().putString(r.key(), n).apply();
+                    render(false);
+                    showMessage(r.call + " will show as " + n, HOT);
+                    return true;
+                });
+    }
+
     private void buildResults(List<TermView.Row> rows, List<TermView.Img> imgs) {
         pageHeader(rows, imgs, gmrsMode() ? "GMRS REPEATERS" : "REPEATERS",
                 results.size() + " within " + radiusText().toLowerCase(Locale.US) + " of " + locLabel());
@@ -1353,7 +1392,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
             c.add(blank());
             c.add(new TermView.Row().add("    CALL     MHZ     OFFSET TONE", DIM).noPress());
-            for (int i = 0; i < results.size(); i++) addRepeaterRows(c, results.get(i), m, i);
+            c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
+            for (int i = 0; i < results.size(); i++) {
+                if (i > 0) c.add(blank());          // breathing room between repeaters
+                addRepeaterRows(c, results.get(i), m, i);
+            }
             if (results.size() >= MAX_RESULTS) {
                 c.add(blank());
                 para(c, "Showing the nearest " + MAX_RESULTS + ". Shrink the radius to see fewer.", DIM);
@@ -1405,9 +1448,29 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         } else {
             c.add(button("Push to radio (" + list.size() + ")", HOT, () -> go("push")));
             c.add(button("Unmark all", SEC0, this::clearMarks));
+            c.add(button("Use callsigns for all names", SEC0, () -> confirm("Drop every custom name and use callsigns?", () -> {
+                SharedPreferences.Editor e = names.edit();
+                for (Repeater r : markedRepeaters()) e.remove(r.key());
+                e.apply();
+                render(false);
+                showMessage("Names reset to callsigns", HOT);
+            })));
+            c.add(blank());
+            para(c, "Tap a repeater to unmark it. Tap its NAME line to rename it for the radio.", DIM);
             c.add(blank());
             Set<String> m = marks();
-            for (int i = 0; i < list.size(); i++) addRepeaterRows(c, list.get(i), m, i);
+            for (int i = 0; i < list.size(); i++) {
+                Repeater r = list.get(i);
+                if (i > 0) c.add(blank());
+                addRepeaterRows(c, r, m, i);
+                boolean custom = customName(r);
+                TermView.Row nr = new TermView.Row().add("    NAME ", DIM, false)
+                        .add(pad(nameFor(r), 11), custom ? HOT : SUB, custom)
+                        .add("[RENAME]", SEC0);
+                nr.tap = col -> rename(r);
+                nr.pressTok = SEC0;
+                c.add(nr);
+            }
         }
         c.add(blank());
         frame(rows, c);
@@ -1464,6 +1527,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         checkRow(c, "Channel group", hs != null && hs.currentRegion >= 0 ? "group " + (hs.currentRegion + 1) : "unknown", hs != null ? ST_OK : ST_INFO);
         c.add(blank());
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
+        para(c, "Tap a channel below to rename it before writing.", DIM);
         c.add(button("Start at channel " + start, HOT, () -> textDialog("START CHANNEL",
                 "First channel to fill (1-" + count + "). Marked repeaters go in order, nearest first.",
                 String.valueOf(start), false, v -> {
@@ -1495,9 +1559,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             for (Channel x : current) if (x.id == ch - 1) was = x.isEmpty() ? "empty" : x.name().isEmpty() ? Channel.mhz(x.rxHz) : x.name();
             boolean rxo = rxOnlyFor(r);
             anyRxOnly |= rxo;
-            c.add(new TermView.Row().add(String.format(Locale.US, "CH %02d ", ch), HOT)
-                    .add(pad(r.channelName(), 10) + " ", HrlTheme.sec(i), true)
-                    .add(r.freq(), SEC0, false).add(rxo ? " RX" : "", ALERT, true).noPress());
+            if (i > 0) c.add(blank());
+            boolean custom = customName(r);
+            TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", ch), HOT)
+                    .add(pad(nameFor(r), 10) + " ", custom ? HOT : HrlTheme.sec(i), true)
+                    .add(r.freq(), SEC0, false).add(rxo ? " RX" : "   ", ALERT, true)
+                    .add(" [NAME]", DIM, false);
+            pr.tap = col -> rename(r);
+            pr.pressTok = SEC0;
+            c.add(pr);
             if (!was.isEmpty()) c.add(new TermView.Row().add("      was " + fit(was, W - 10), DIM, false).noPress());
         }
         if (anyRxOnly) {
@@ -1538,8 +1608,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                                 showMessage("Channel " + (id + 1) + " wasn't read; stopped.", ALERT);
                                 return;
                             }
-                            base.program(r, power, tsql, rxOnlyFor(r));
-                            setBusy("Writing CH " + (id + 1) + " " + r.channelName() + " (" + (i + 1) + "/" + n + ")...");
+                            String nm = nameFor(r);
+                            base.program(r, nm, power, tsql, rxOnlyFor(r));
+                            setBusy("Writing CH " + (id + 1) + " " + nm + " (" + (i + 1) + "/" + n + ")...");
                             if (!writeAndVerify(base.encode())) {
                                 showMessage("Stopped at channel " + (id + 1) + ". Earlier channels were written. Check the log.", ALERT);
                                 return;
@@ -1877,7 +1948,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "2. LOCATION: FIND > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
                         "3. SEARCH: pick HAM or GMRS, the bands and a radius, then Search. Nearest first, with distance and direction.",
                         "4. MARK: tap repeaters to mark them [x]. Marks are kept until you unmark them.",
-                        "5. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
+                        "5. NAME: on the Marked or Push screen, tap a repeater's name to rename it (up to 10 characters). Blank uses the callsign.",
+                        "6. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
                         "",
                         "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
                         "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
