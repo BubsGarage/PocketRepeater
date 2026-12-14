@@ -157,6 +157,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     // channel editor: a working copy of the group, and the bytes it started from
     private List<Channel> draft = null;
     private List<byte[]> draftBase = null;
+    private int lastMoved = -1;                        // highlighted so you can follow a channel as it moves
 
     // repeater lists
     private volatile boolean listsLoading = false;
@@ -1000,7 +1001,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
-                para(c, "Tap a channel to move, swap, rename or clear it. Nothing changes on the radio until you write. * = changed.", DIM);
+                para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: move to, swap, rename, clear. "
+                        + "Nothing changes on the radio until you write. * = changed.", DIM);
                 c.add(blank());
                 c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
                         n > 0 ? HOT : DIM, this::writeEdits));
@@ -1013,10 +1015,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 }));
             }
             c.add(blank());
-            c.add(new TermView.Row().add("  CH NAME       RX MHZ   OFFSET TONE", DIM).noPress());
+            c.add(new TermView.Row().add(editing ? "  CH NAME       RX MHZ   OFFSET  MOVE" : "  CH NAME       RX MHZ   OFFSET TONE", DIM).noPress());
             c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
             for (int i = 0; i < list.size(); i++) {
                 Channel ch = list.get(i);
+                if (editing) {
+                    c.add(editRow(ch, i, list.size()));
+                    continue;
+                }
                 boolean changed = editing && changed(i);
                 TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
                         .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
@@ -1045,6 +1051,35 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     // ---------------------------------------------------------------- channel editor
 
+    // Edit row layout inside the frame (40 columns):
+    //   *  03 NAME______ 146.7300 -0.600  [▲][▼]
+    //   0  1  4          15       24      31 34
+    private static final int ARROW_UP = 31, ARROW_DOWN = 34;
+
+    private TermView.Row editRow(Channel ch, int i, int size) {
+        boolean changed = changed(i);
+        boolean sel = i == lastMoved;
+        TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
+                .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
+        if (ch.isEmpty()) {
+            r.add(pad("(empty)", 26), sel ? HOT : DIM, sel, false);
+        } else {
+            String off = ch.txDisable ? "RXONLY" : ch.offset().equals("simplex") ? "simplx" : ch.offset();
+            r.add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10), sel ? HOT : HrlTheme.sec(i), true, sel)
+                    .add(" " + String.format(Locale.US, "%-8s %-6s", fit(Channel.mhz(ch.rxHz), 8), fit(off, 6)), SEC0, false);
+        }
+        r.add(" ", DIM).add(i > 0 ? "[▲]" : "   ", HOT).add(i < size - 1 ? "[▼]" : "   ", HOT);
+        // The tap column counts the whole screen; the frame adds "║ " (2 columns) in front.
+        r.tap = col -> {
+            int cc = col - 2;
+            if (cc >= ARROW_UP - 1 && cc < ARROW_DOWN) moveChannel(i, i - 1, true);
+            else if (cc >= ARROW_DOWN && cc <= ARROW_DOWN + 4) moveChannel(i, i + 1, true);
+            else channelMenu(i);
+        };
+        r.pressTok = SEC0;
+        return r;
+    }
+
     private void startEdit() {
         List<Channel> list = channelsById();
         if (list.isEmpty()) {
@@ -1065,11 +1100,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         draft = d;
         draftBase = base;
+        lastMoved = -1;
         render(true);
-        showMessage("Editing. Tap a channel for options.", HOT);
+        showMessage("Editing. Tap ▲ ▼ to move channels.", HOT);
     }
 
     private void endEdit() {
+        lastMoved = -1;
         draft = null;
         draftBase = null;
         render(false);
@@ -1092,17 +1129,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         render(false);
     }
 
-    private void moveChannel(int from, int to) {
+    private void moveChannel(int from, int to, boolean quiet) {
         if (draft == null || to < 0 || to >= draft.size() || from == to) return;
         Channel ch = draft.remove(from);
         draft.add(to, ch);
+        lastMoved = to;
         renumber();
-        showMessage((ch.isEmpty() ? "Empty slot" : ch.name()) + " moved to CH " + (to + 1), HOT);
+        if (!quiet) showMessage((ch.isEmpty() ? "Empty slot" : ch.name()) + " moved to CH " + (to + 1), HOT);
     }
 
     private void swapChannels(int a, int b) {
         if (draft == null || b < 0 || b >= draft.size() || a == b) return;
         Collections.swap(draft, a, b);
+        lastMoved = b;
         renumber();
         showMessage("Swapped CH " + (a + 1) + " and CH " + (b + 1), HOT);
     }
@@ -1127,15 +1166,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (draft == null || i >= draft.size()) return;
         Channel ch = draft.get(i);
         String title = "CH " + (i + 1) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
-        String[] opts = {"Move up", "Move down", "Move to channel…", "Swap with channel…", "Rename…", "Clear (make empty)", "Undo changes to this slot"};
+        String[] opts = {"Move to channel…", "Swap with channel…", "Rename…", "Clear (make empty)", "Undo changes to this slot"};
         new AlertDialog.Builder(this).setTitle(title).setItems(opts, (dlg, which) -> {
             switch (which) {
-                case 0: moveChannel(i, i - 1); break;
-                case 1: moveChannel(i, i + 1); break;
-                case 2: askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to)); break;
-                case 3: askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)); break;
-                case 4: renameChannel(i); break;
-                case 5: clearChannel(i); break;
+                case 0: askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)); break;
+                case 1: askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)); break;
+                case 2: renameChannel(i); break;
+                case 3: clearChannel(i); break;
                 default: undoSlot(i); break;
             }
         }).show();
@@ -1226,6 +1263,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 handler.post(() -> {
                     draft = null;
                     draftBase = null;
+                    lastMoved = -1;
                 });
                 showMessage("Wrote " + done + " channels", STN);
             } catch (InterruptedException ignored) {
@@ -2393,7 +2431,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
                         "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
-                        "- REARRANGE: RADIO > Channels > Rearrange. Move, swap, rename or clear channels, then write. Only changed channels are written.",
+                        "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- The repeater lists are stored in the phone. Download fresh ones now and then.",
                 };
         }

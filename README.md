@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.3.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.3.1 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
