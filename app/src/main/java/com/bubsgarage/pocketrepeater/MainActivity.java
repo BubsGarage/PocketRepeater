@@ -3,7 +3,6 @@ package com.bubsgarage.pocketrepeater;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -1167,7 +1166,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         Channel ch = draft.get(i);
         String title = "CH " + (i + 1) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
         String[] opts = {"Move to channel…", "Swap with channel…", "Rename…", "Clear (make empty)", "Undo changes to this slot"};
-        new AlertDialog.Builder(this).setTitle(title).setItems(opts, (dlg, which) -> {
+        menuDialog(title, null, opts, -1, "CANCEL", which -> {
             switch (which) {
                 case 0: askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)); break;
                 case 1: askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)); break;
@@ -1175,7 +1174,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 case 3: clearChannel(i); break;
                 default: undoSlot(i); break;
             }
-        }).show();
+        });
     }
 
     private void renameChannel(int i) {
@@ -1315,11 +1314,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void groupMenu(int g) {
         String[] opts = {"Switch radio to this group", "Rename this group"};
-        new AlertDialog.Builder(this).setTitle("Group " + (g + 1) + (groupLabel(g).length() > 3 ? " · " + groupLabel(g).substring(3) : ""))
-                .setItems(opts, (dlg, which) -> {
+        menuDialog("GROUP " + (g + 1) + (groupLabel(g).length() > 3 ? " · " + groupLabel(g).substring(3) : ""),
+                g == curGroup() ? "The radio is on this group now." : null, opts, -1, "CANCEL", which -> {
                     if (which == 0) switchGroup(g);
                     else renameGroup(g);
-                }).show();
+                });
     }
 
     /** UI thread: switch the radio to group g, then read it. */
@@ -2041,14 +2040,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return;
         }
         String[] items = new String[di.regionCount];
-        for (int g = 0; g < items.length; g++) items[g] = (g == curGroup() ? "► " : "   ") + "Group " + (g + 1)
+        for (int g = 0; g < items.length; g++) items[g] = "Group " + (g + 1)
                 + (groupLabel(g).length() > 3 ? "  " + groupLabel(g).substring(3) : "");
-        new AlertDialog.Builder(this).setTitle("Put the repeaters in which group?")
-                .setItems(items, (dlg, which) -> {
-                    if (which == curGroup()) return;
-                    confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
-                            () -> switchGroup(which));
-                }).show();
+        menuDialog("PICK A GROUP", "Put the repeaters in which group? ► = the group the radio is on.", items, curGroup(), "CANCEL", which -> {
+            if (which == curGroup()) return;
+            confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
+                    () -> switchGroup(which));
+        });
     }
 
     private void push(List<Repeater> list, int start, int n) {
@@ -2386,10 +2384,81 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         edit.requestFocus();
     }
 
+    /** Yes/no question in the HRL style. */
     private void confirm(String q, Runnable yes) {
-        new AlertDialog.Builder(this).setMessage(q)
-                .setPositiveButton("Yes", (dlg, w) -> yes.run())
-                .setNegativeButton("No", null).show();
+        menuDialog("CONFIRM", q, new String[]{"YES"}, -1, "NO", which -> yes.run());
+    }
+
+    /**
+     * HRL-style pick list: a rounded box drawn on the 44-column grid, one tappable row per option,
+     * and a cancel row. {@code current} gets a ► marker (-1 for none).
+     */
+    private void menuDialog(String title, String info, String[] options, int current, String cancelLabel,
+                            java.util.function.IntConsumer pick) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+        int p = dp(8);
+        box.setPadding(p, p, p, p);
+
+        int inner = COLS - 4;
+        String t = fit(title, COLS - 6);
+        List<TermView.Row> rows = new ArrayList<>();
+        rows.add(new TermView.Row().add("╭─ ", SEC0).add(t, HOT, true)
+                .add(" " + rep('─', Math.max(0, COLS - t.length() - 5)) + "╮", SEC0).noPress());
+        if (info != null && !info.isEmpty()) {
+            rows.add(boxRow(new TermView.Row()));
+            for (String w : wrap(info, inner)) rows.add(boxRow(new TermView.Row().add(w, SUB, false)));
+        }
+        rows.add(boxRow(new TermView.Row()));
+        for (int i = 0; i < options.length; i++) {
+            final int which = i;
+            boolean cur = i == current;
+            TermView.Row r = boxRow(new TermView.Row().add(cur ? "► " : "  ", HOT)
+                    .add("[ " + fit(options[i], inner - 6) + " ]", cur ? HOT : HrlTheme.sec(i), true));
+            r.tap = col -> {
+                d.dismiss();
+                pick.accept(which);
+            };
+            r.pressFrom = 1;
+            r.pressTo = COLS - 1;
+            r.pressTok = SEC0;
+            rows.add(r);
+            rows.add(boxRow(new TermView.Row()));
+        }
+        TermView.Row cancel = boxRow(new TermView.Row().add("  ", DIM).add("[ " + cancelLabel + " ]", DIM, true));
+        cancel.tap = col -> d.dismiss();
+        cancel.pressFrom = 1;
+        cancel.pressTo = COLS - 1;
+        cancel.pressTok = DIM;
+        rows.add(cancel);
+        rows.add(boxRow(new TermView.Row()));
+        rows.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", SEC0).noPress());
+
+        TermView tv = new TermView(this, regular, bold);
+        tv.setTheme(theme, crt);
+        tv.setContent(rows, null);
+        box.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        d.setContentView(box);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
+    /** Puts content between the box's side lines: "│ content      │". */
+    private static TermView.Row boxRow(TermView.Row content) {
+        TermView.Row r = new TermView.Row().add("│ ", SEC0);
+        r.spans.addAll(content.spans);
+        r.add(spaces(Math.max(0, COLS - 3 - content.length())), SEC0).add("│", SEC0);
+        r.noPress();
+        return r;
     }
 
     // ---------------------------------------------------------------- help pages
