@@ -1364,8 +1364,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 // (not list position), and re-read any slot that looks different before believing it.
                 Map<Integer, byte[]> now = new java.util.HashMap<>();
                 for (Channel ch : channelsById()) now.put(ch.id, ch.raw);
+                boolean[] alreadyDone = new boolean[base.size()];
                 for (int i = 0; i < base.size(); i++) {
                     byte[] got = now.get(i);
+                    if (got != null && !Arrays.equals(got, base.get(i)) && Channel.decode(want.get(i), 0, want.get(i).length)
+                            .sameSettings(Channel.decode(got, 0, got.length))) {
+                        alreadyDone[i] = true;          // an earlier write already put this one in
+                        continue;
+                    }
                     for (int tries = 0; tries < 2 && (got == null || !Arrays.equals(got, base.get(i))); tries++) {
                         onLog("CH " + (i + 1) + " looked different, reading it again");
                         setBusy("Checking CH " + (i + 1) + " again...");
@@ -1391,9 +1397,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 for (int i = 0; i < want.size(); i++) {
                     if (Arrays.equals(want.get(i), base.get(i))) continue;
                     done++;
+                    if (alreadyDone[i]) continue;
                     setBusy("Writing CH " + (i + 1) + " (" + done + "/" + n + ")...");
+                    lastVerifyProblem = "";
                     if (!writeAndVerify(want.get(i))) {
-                        showMessage("Stopped at CH " + (i + 1) + ". Earlier ones were written. Restore the backup to undo.", ALERT);
+                        // Remember what's on the radio now, so the edits that did go in stop showing as changes
+                        // and a retry carries on from here.
+                        final List<Channel> nowList = channelsById();
+                        handler.post(() -> {
+                            if (draftBase != null) for (Channel c2 : nowList)
+                                if (c2.id < draftBase.size() && c2.raw != null) draftBase.set(c2.id, c2.raw.clone());
+                            render(false);
+                        });
+                        showMessage("Stopped at CH " + (i + 1) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
+                                + ". The ones before it were written. Tap WRITE to try the rest again.", ALERT);
                         return;
                     }
                 }
@@ -1653,14 +1670,22 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         Channel back = Channel.decode(m.body, 1, m.body.length - 1);
         if (!Arrays.equals(back.raw, chBytes)) {
-            onLog("VERIFY MISMATCH ch " + (id + 1) + "\n  sent " + Bits.hex(chBytes) + "\n  read " + Bits.hex(back.raw));
-            return false;
+            Channel sent = Channel.decode(chBytes, 0, chBytes.length);
+            onLog("CH " + (id + 1) + " stored a little differently (" + sent.differences(back) + ")\n  sent "
+                    + Bits.hex(chBytes) + "\n  read " + Bits.hex(back.raw));
+            if (!sent.sameSettings(back)) {
+                onLog("VERIFY MISMATCH ch " + (id + 1) + ": " + sent.differences(back));
+                lastVerifyProblem = "CH " + (id + 1) + ": " + sent.differences(back);
+                return false;
+            }
         }
         synchronized (channels) {
             for (int i = 0; i < channels.size(); i++) if (channels.get(i).id == id) channels.set(i, back);
         }
         return true;
     }
+
+    private volatile String lastVerifyProblem = "";
 
     private boolean readyToWrite() {
         if (!connected()) {

@@ -1,3 +1,8 @@
+## PocketRepeater 0.5.3
+
+- Fix: writing checked the read-back byte for byte, so a channel the radio stored with a spare bit set counted as a failure. Now it checks the settings that matter
+- Fix: a retry no longer mistakes channels written by the earlier try for outside changes; it carries on from where it stopped
+
 ## PocketRepeater 0.5.2
 
 - Channel editor: the "changed on the radio" check matches channels by number and re-reads a channel before deciding it changed; the message says what changed and the log shows the bytes

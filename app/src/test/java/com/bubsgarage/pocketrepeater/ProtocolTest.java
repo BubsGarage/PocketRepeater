@@ -153,6 +153,19 @@ public class ProtocolTest {
     }
 
     @Test
+    public void sameSettingsIgnoresSpareBits() {
+        byte[] a = palomarBytes();
+        byte[] b = a.clone();
+        b[14] |= 0x01;                         // a pad bit the radio might set by itself
+        Channel x = Channel.decode(a, 0, a.length), y = Channel.decode(b, 0, b.length);
+        assertTrue(x.sameSettings(y));
+        assertEquals("only spare bits", x.differences(y));
+        y.rxHz = 146_520_000L;
+        assertFalse(x.sameSettings(y));
+        assertTrue(x.differences(y).startsWith("rx 146.7300 -> 146.5200"));
+    }
+
+    @Test
     public void gaiaFrame() {
         assertEquals("ff 01 00 01 00 02 00 0d 05", Bits.hex(Proto.gaiaWrap(Proto.readRfCh(5))));
     }

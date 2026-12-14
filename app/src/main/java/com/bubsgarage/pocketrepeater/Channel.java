@@ -147,6 +147,36 @@ final class Channel {
         nameBytes = new byte[10];
     }
 
+    /**
+     * True if two channels have the same settings a person would notice: frequencies, modes,
+     * tones, bandwidth, power, scan, transmit on/off and name. Spare bits the radio fills in
+     * itself are ignored.
+     */
+    boolean sameSettings(Channel o) {
+        return o != null && id == o.id && rxHz == o.rxHz && txHz == o.txHz && rxMod == o.rxMod && txMod == o.txMod
+                && txSub == o.txSub && rxSub == o.rxSub && wide == o.wide && maxPower == o.maxPower
+                && medPower == o.medPower && txDisable == o.txDisable && scan == o.scan && talkAround == o.talkAround
+                && mute == o.mute && name().equals(o.name());
+    }
+
+    /** What differs, for the log: "rx 146.5200 -> 146.5250, name A -> B". */
+    String differences(Channel o) {
+        StringBuilder sb = new StringBuilder();
+        if (rxHz != o.rxHz) sb.append(", rx ").append(mhz(rxHz)).append(" -> ").append(mhz(o.rxHz));
+        if (txHz != o.txHz) sb.append(", tx ").append(mhz(txHz)).append(" -> ").append(mhz(o.txHz));
+        if (rxMod != o.rxMod || txMod != o.txMod) sb.append(", mode");
+        if (txSub != o.txSub) sb.append(", tx tone ").append(subAudio(txSub)).append(" -> ").append(subAudio(o.txSub));
+        if (rxSub != o.rxSub) sb.append(", rx tone ").append(subAudio(rxSub)).append(" -> ").append(subAudio(o.rxSub));
+        if (wide != o.wide) sb.append(", bandwidth");
+        if (maxPower != o.maxPower || medPower != o.medPower) sb.append(", power ").append(power()).append(" -> ").append(o.power());
+        if (txDisable != o.txDisable) sb.append(", tx on/off");
+        if (scan != o.scan) sb.append(", scan");
+        if (talkAround != o.talkAround) sb.append(", talkaround");
+        if (mute != o.mute) sb.append(", mute");
+        if (!name().equals(o.name())) sb.append(", name ").append(name()).append(" -> ").append(o.name());
+        return sb.length() == 0 ? "only spare bits" : sb.substring(2);
+    }
+
     String name() {
         int n = 0;
         while (n < nameBytes.length && nameBytes[n] != 0) n++;
