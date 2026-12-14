@@ -3,6 +3,7 @@ package com.bubsgarage.pocketrepeater;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -16,355 +17,698 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.LinearGradient;
-import android.graphics.Shader;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.text.InputType;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
+import static com.bubsgarage.pocketrepeater.HrlTheme.ALERT;
+import static com.bubsgarage.pocketrepeater.HrlTheme.DIM;
+import static com.bubsgarage.pocketrepeater.HrlTheme.FRAME;
+import static com.bubsgarage.pocketrepeater.HrlTheme.HOT;
+import static com.bubsgarage.pocketrepeater.HrlTheme.LOGO0;
+import static com.bubsgarage.pocketrepeater.HrlTheme.LOGO1;
+import static com.bubsgarage.pocketrepeater.HrlTheme.LOGO2;
+import static com.bubsgarage.pocketrepeater.HrlTheme.LOGO3;
+import static com.bubsgarage.pocketrepeater.HrlTheme.LOGO4;
+import static com.bubsgarage.pocketrepeater.HrlTheme.SEC0;
+import static com.bubsgarage.pocketrepeater.HrlTheme.STN;
+import static com.bubsgarage.pocketrepeater.HrlTheme.SUB;
+
+/**
+ * PocketRepeater's screens, drawn on the HRL 44-column grid (TermView) in the same
+ * style as PocketPacket, PocketHF, PocketRecon, APRS2TAK and Go Bag Command.
+ */
 @SuppressLint("MissingPermission")
 public class MainActivity extends Activity implements RadioLink.Listener {
-    private static final String VERSION = "0.1.1";
-    private static final int REQ_PERMS = 1, REQ_EXPORT = 2, REQ_BT_ON = 3;
+
+    static final String PREFS = "pocketrepeater";
+    static final String KEY_THEME = HrlTheme.KEY_THEME;
+    static final String KEY_CRT = "crt";
+    static final String KEY_UNITS = "units";        // "mi" or "km"
+    static final String KEY_POWER = "power";        // "H", "M", "L"
+    static final String KEY_TSQL = "tsql";
+    static final String KEY_GMRS = "gmrs";          // search GMRS instead of ham
+    static final String KEY_BANDS = "bands";
+    static final String KEY_RADIUS = "radiusIdx";
+    static final String KEY_FMONLY = "fmOnly";
+    static final String KEY_LOC_LAT = "locLat", KEY_LOC_LON = "locLon", KEY_LOC_LABEL = "locLabel";
+    static final String KEY_MARKS = "marks";
+    static final String KEY_START = "startCh";
+
+    static final String HAM_URL = "https://hearham.com/api/repeaters/v1";
+    static final String[] GMRS_STATES = {"california", "oregon", "washington", "idaho"};
+    static final String GMRS_URL = "https://hearham.com/gmrscsv/%s.csv";
+
+    private static final int[] RADII = {5, 10, 25, 50, 100, 200};
+    private static final int MAX_RESULTS = 200;
     private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|BTECH|BENSHI).*");
 
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4;
+    private static final int COLS = TermView.COLS;
+    private static final int W = COLS - 4;           // usable width inside a ║ frame ║
+    private static final int ST_OK = 0, ST_FAIL = 1, ST_INFO = 2;
 
-    private HrlTheme theme;
-    private Typeface mono, monoBold;
+    private static boolean booted = false;            // boot splash once per app start
+
     private SharedPreferences prefs;
+    private HrlTheme theme;
+    private boolean crt;
+    private Typeface regular, bold;
+    private TermView body, footer;
+    private ScrollView scroll;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<String> stack = new ArrayDeque<>();
+    private String screen = "main";
 
+    private String message = "";
+    private int messageTok = HOT;
+    private long messageUntil = 0;
+
+    // boot animation state
+    private boolean booting = false;
+    private int bootPhase = 0;
+    private TermView.Img splashImg;
+    private final List<String> biosText = new ArrayList<>();
+    private final List<String> biosTag = new ArrayList<>();
+    private final List<Integer> biosTagTok = new ArrayList<>();
+    private int typed = 0;
+
+    // radio
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private RadioLink link;
     private BluetoothLeScanner scanner;
     private boolean scanning;
     private final Map<String, ScanResult> found = new LinkedHashMap<>();
+    private volatile Proto.DevInfo devInfo;
+    private volatile Proto.HtStatus htStatus;
+    private final List<Channel> channels = Collections.synchronizedList(new ArrayList<>());
+    private volatile int encoderOk = -1, encoderTotal = 0;
+    private volatile File lastBackup;
+    private volatile String busy = null;              // what the radio worker is doing, or null
+    private int probeResult = -1;
 
-    private TextView status, info, logView, themeBtn, logBtn;
-    private LinearLayout devicesBox, channelsBox, connectedBar;
+    // repeater lists
+    private volatile boolean listsLoading = false;
+    private List<Repeater> results = new ArrayList<>();
+
+    // GPS
+    private LocationManager lm;
+    private LocationListener gpsListener;
+
     private final StringBuilder log = new StringBuilder();
-    private boolean showLog;
 
-    private Proto.DevInfo devInfo;
-    private Proto.HtStatus htStatus;
-    private final List<Channel> channels = new ArrayList<>();
-    private File lastBackup;
-
-    // ---------------------------------------------------------------- setup
+    // ================================================================ lifecycle
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
-        prefs = getSharedPreferences("pocketrepeater", MODE_PRIVATE);
-        theme = HrlTheme.byName(prefs.getString(HrlTheme.KEY_THEME, HrlTheme.DEFAULT));
-        mono = loadFont("dejavu_sans_mono", Typeface.MONOSPACE);
-        monoBold = loadFont("dejavu_sans_mono_bold", Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        theme = HrlTheme.byName(prefs.getString(KEY_THEME, HrlTheme.DEFAULT));
+        crt = prefs.getBoolean(KEY_CRT, false);
+        try {
+            regular = getResources().getFont(R.font.dejavu_sans_mono);
+            bold = getResources().getFont(R.font.dejavu_sans_mono_bold);
+        } catch (Exception e) {
+            regular = Typeface.MONOSPACE;
+            bold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+        }
+        Logos.load(this);
         link = new RadioLink(this, this);
-        buildUi();
         File[] old = Backup.list(this);
         if (old.length > 0) lastBackup = old[0];
-        setStatus("Not connected. Close the BTECH app, turn on the radio's Bluetooth, then FIND RADIO.", HrlTheme.SUB);
+        loadLists();
+
+        Window win = getWindow();
+        win.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setBackgroundColor(Color.BLACK);
+        body = new TermView(this, regular, bold);
+        scroll.addView(body, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        footer = new TermView(this, regular, bold);
+
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
+
+        // Draw edge to edge with padding for the status / navigation bars.
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets b = in.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout());
+                v.setPadding(b.left, b.top, b.right, b.bottom);
+                return WindowInsets.CONSUMED;
+            }
+            v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(),
+                    in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            return in.consumeSystemWindowInsets();
+        });
+
+        if (!booted) {
+            booted = true;
+            startBoot();
+        } else {
+            render(true);
+        }
     }
 
     @Override
     protected void onDestroy() {
         stopScan();
+        stopGps();
         link.close();
         worker.shutdownNow();
+        loader.shutdownNow();
         super.onDestroy();
     }
 
-    private Typeface loadFont(String name, Typeface fallback) {
-        try {
-            int id = getResources().getIdentifier(name, "font", getPackageName());
-            if (id != 0) return getResources().getFont(id);
-        } catch (Exception ignored) {
+    @Override
+    public void onBackPressed() {
+        if (booting) {
+            finishBoot();
+        } else if (!stack.isEmpty()) {
+            screen = stack.pop();
+            render(true);
+        } else {
+            super.onBackPressed();
         }
-        return fallback;
     }
 
-    private int c(int token) {
-        return theme.color(token);
-    }
-
-    private int dp(int v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
-    }
-
-    private TextView text(String s, int token, float sp, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextColor(c(token));
-        t.setTextSize(sp);
-        t.setTypeface(bold ? monoBold : mono);
-        return t;
-    }
-
-    private TextView button(String label, View.OnClickListener l) {
-        TextView t = text(label, HrlTheme.HOT, 15, true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(10), dp(12), dp(10), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF000000);
-        bg.setStroke(dp(2), c(HrlTheme.FRAME));
-        t.setBackground(bg);
-        t.setOnClickListener(l);
-        return t;
-    }
-
-    private LinearLayout row(View... views) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < views.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            if (i > 0) lp.leftMargin = dp(8);
-            r.addView(views[i], lp);
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!booting) {
+                if (screen.equals("main") || screen.equals("radio") || screen.equals("push")) render(false);
+                renderFooter();
+            }
+            handler.postDelayed(this, 1000);
         }
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
-        rp.topMargin = dp(8);
-        r.setLayoutParams(rp);
-        return r;
+    };
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!booting) render(false);
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick, 1000);
     }
 
-    private View rule() {
-        View v = new View(this);
-        v.setBackgroundColor(c(HrlTheme.FRAME));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(2));
-        lp.topMargin = dp(12);
-        lp.bottomMargin = dp(8);
-        v.setLayoutParams(lp);
-        return v;
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(tick);
+        super.onPause();
     }
 
-    private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF000000);
-        scroll.setFillViewport(true);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(14), dp(18), dp(14), dp(40));
-        scroll.addView(root);
-
-        // header: stripes + title
-        LinearLayout stripes = new LinearLayout(this);
-        stripes.setOrientation(LinearLayout.VERTICAL);
-        for (int t : new int[]{HrlTheme.LOGO1, HrlTheme.LOGO2, HrlTheme.LOGO3}) {
-            View s = new View(this);
-            s.setBackgroundColor(c(t));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(5));
-            lp.bottomMargin = dp(3);
-            stripes.addView(s, lp);
-        }
-        root.addView(stripes);
-        TextView title = text("POCKETREPEATER", HrlTheme.LOGO0, 28, true);
-        float w = title.getPaint().measureText("POCKETREPEATER");
-        title.getPaint().setShader(new LinearGradient(0, 0, w, 0,
-                new int[]{c(HrlTheme.LOGO0), c(HrlTheme.LOGO1), c(HrlTheme.LOGO2), c(HrlTheme.LOGO3), c(HrlTheme.LOGO4)},
-                null, Shader.TileMode.CLAMP));
-        root.addView(title);
-        root.addView(text("HAMER RADIO LABS  ·  v" + VERSION + "  ·  UV-PRO PROGRAMMER", HrlTheme.SUB, 12, false));
-        root.addView(rule());
-
-        status = text("", HrlTheme.SUB, 14, false);
-        root.addView(status);
-
-        root.addView(row(button("FIND RADIO", v -> findRadio()), button("DISCONNECT", v -> disconnect())));
-
-        devicesBox = new LinearLayout(this);
-        devicesBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(devicesBox);
-
-        connectedBar = new LinearLayout(this);
-        connectedBar.setOrientation(LinearLayout.VERTICAL);
-        connectedBar.addView(row(button("READ RADIO", v -> readRadio()), button("EXPORT BACKUP", v -> exportBackup())));
-        connectedBar.addView(row(button("PROBE CHANNEL IDS (read only)", v -> probe())));
-        connectedBar.setVisibility(View.GONE);
-        root.addView(connectedBar);
-
-        root.addView(rule());
-        info = text("", HrlTheme.SUB, 13, false);
-        root.addView(info);
-
-        channelsBox = new LinearLayout(this);
-        channelsBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(channelsBox);
-
-        root.addView(rule());
-        logBtn = button("SHOW LOG", v -> toggleLog());
-        themeBtn = button("THEME: " + theme.name.toUpperCase(Locale.US), v -> pickTheme());
-        root.addView(row(logBtn, button("COPY LOG", v -> copyLog())));
-        root.addView(row(themeBtn));
-        logView = text("", HrlTheme.DIM, 11, false);
-        logView.setTextIsSelectable(true);
-        logView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(8);
-        root.addView(logView, lp);
-
-        setContentView(scroll);
-        getWindow().setStatusBarColor(0xFF000000);
-        getWindow().setNavigationBarColor(0xFF000000);
-    }
-
-    private void setStatus(String s, int token) {
-        ui.post(() -> {
-            status.setText(s);
-            status.setTextColor(c(token));
+    /** Redraw from any thread. */
+    private void refresh() {
+        handler.post(() -> {
+            if (!booting) render(false);
         });
     }
 
-    // ---------------------------------------------------------------- log
+    // ================================================================ navigation and drawing
 
-    @Override
-    public void onLog(String line) {
-        String ts = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date());
-        synchronized (log) {
-            log.append(ts).append("  ").append(line).append('\n');
-            if (log.length() > 60000) log.delete(0, log.length() - 50000);
+    private void go(String s) {
+        stack.push(screen);
+        screen = s;
+        render(true);
+    }
+
+    private void render(boolean toTop) {
+        List<TermView.Row> rows = new ArrayList<>();
+        List<TermView.Img> imgs = new ArrayList<>();
+        switch (screen) {
+            case "radio": buildRadio(rows, imgs); break;
+            case "chans": buildChannels(rows, imgs); break;
+            case "restore": buildRestore(rows, imgs); break;
+            case "loc": buildLocation(rows, imgs); break;
+            case "bands": buildBands(rows, imgs); break;
+            case "results": buildResults(rows, imgs); break;
+            case "marked": buildMarked(rows, imgs); break;
+            case "push": buildPush(rows, imgs); break;
+            case "data": buildData(rows, imgs); break;
+            case "log": buildLog(rows, imgs); break;
+            case "themes": buildThemes(rows, imgs); break;
+            default:
+                if (screen.startsWith("help:")) buildHelp(rows, imgs, screen.substring(5));
+                else buildMain(rows, imgs);
         }
-        if (showLog) ui.post(this::refreshLog);
+        body.setTheme(theme, crt);
+        body.setMinRows(0);
+        body.setContent(rows, imgs);
+        if (toTop) scroll.scrollTo(0, 0);
+        renderFooter();
     }
 
-    @Override
-    public void onDisconnected() {
-        setStatus("Radio disconnected.", HrlTheme.ALERT);
-        ui.post(() -> connectedBar.setVisibility(View.GONE));
-    }
-
-    private void refreshLog() {
-        synchronized (log) {
-            logView.setText(log.toString());
+    private void renderFooter() {
+        List<TermView.Row> f = new ArrayList<>();
+        if (!message.isEmpty() && System.currentTimeMillis() < messageUntil) {
+            for (String line : wrap(message, COLS - 2)) f.add(center(line, messageTok, true));
+        } else if (busy != null) {
+            message = "";
+            f.add(center(fit(busy, COLS - 2), HOT, true));
+        } else {
+            message = "";
+            f.add(new TermView.Row());
         }
-    }
-
-    private void toggleLog() {
-        showLog = !showLog;
-        logView.setVisibility(showLog ? View.VISIBLE : View.GONE);
-        logBtn.setText(showLog ? "HIDE LOG" : "SHOW LOG");
-        if (showLog) refreshLog();
-    }
-
-    private void copyLog() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        synchronized (log) {
-            cm.setPrimaryClip(ClipData.newPlainText("PocketRepeater log", log.toString()));
+        String hint;
+        if (booting) hint = "TAP TO SKIP";
+        else if (screen.equals("main")) hint = "TAP AN ITEM    BACK = EXIT";
+        else hint = "TAP AN ITEM    [ BACK = MENU ]";
+        TermView.Row h = center(hint, DIM, true);
+        if (!booting && !screen.equals("main")) {
+            h.tap = col -> onBackPressed();
+            h.pressTok = DIM;
+        } else {
+            h.noPress();
         }
-        setStatus("Log copied.", HrlTheme.SUB);
+        f.add(h);
+        footer.setTheme(theme, false);
+        footer.setContent(f, null);
     }
 
-    /** Theme picker: every HRL theme drawn in its own colours, same as the other HRL apps. */
-    private void pickTheme() {
-        Dialog d = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF000000);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(14), dp(18), dp(14), dp(24));
-        sv.addView(list);
-        list.addView(text("PICK A THEME", HrlTheme.LOGO0, 22, true));
-        list.addView(rule());
-        for (HrlTheme t : HrlTheme.ALL) {
-            boolean cur = t == theme;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(dp(12), dp(10), dp(12), dp(10));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xFF000000);
-            bg.setStroke(dp(2), t.color(cur ? HrlTheme.HOT : HrlTheme.FRAME));
-            item.setBackground(bg);
-            LinearLayout bar = new LinearLayout(this);
-            for (int k = HrlTheme.LOGO0; k <= HrlTheme.LOGO4; k++) {
-                View sw = new View(this);
-                sw.setBackgroundColor(t.color(k));
-                bar.addView(sw, new LinearLayout.LayoutParams(0, dp(6), 1));
+    private void showMessage(String text, int tok) {
+        handler.post(() -> {
+            message = text;
+            messageTok = tok;
+            messageUntil = System.currentTimeMillis() + 6000;
+            renderFooter();
+            handler.postDelayed(this::renderFooter, 6100);
+        });
+    }
+
+    private void setBusy(String what) {
+        busy = what;
+        handler.post(this::renderFooter);
+    }
+
+    // ================================================================ main menu
+
+    /** 4-wide block letters in the Go Bag Command / APRS2TAK banner style. */
+    private static final String[][] BANNER = {
+            {"P", "███ ", "█  █", "███ ", "█   ", "█   "},
+            {"O", " ██ ", "█  █", "█  █", "█  █", " ██ "},
+            {"C", " ███", "█   ", "█   ", "█   ", " ███"},
+            {"K", "█  █", "█ █ ", "██  ", "█ █ ", "█  █"},
+            {"E", "████", "█   ", "███ ", "█   ", "████"},
+            {"T", "████", " ██ ", " ██ ", " ██ ", " ██ "},
+            {"R", "███ ", "█  █", "███ ", "█ █ ", "█  █"},
+            {"A", " ██ ", "█  █", "████", "█  █", "█  █"},
+    };
+
+    private static String glyph(char c, int row) {
+        for (String[] g : BANNER) if (g[0].charAt(0) == c) return g[row + 1];
+        return "    ";
+    }
+
+    private void banner(List<TermView.Row> rows, String word) {
+        int[] toks = {LOGO0, LOGO1, LOGO2, LOGO3, LOGO4};
+        for (int i = 0; i < 5; i++) {
+            StringBuilder sb = new StringBuilder();
+            for (int k = 0; k < word.length(); k++) {
+                if (k > 0) sb.append(' ');
+                sb.append(glyph(word.charAt(k), i));
             }
-            item.addView(bar);
-            TextView name = new TextView(this);
-            name.setText((cur ? "► " : "") + t.name.toUpperCase(Locale.US));
-            name.setTextColor(t.color(HrlTheme.HOT));
-            name.setTypeface(monoBold);
-            name.setTextSize(16);
-            name.setPadding(0, dp(6), 0, 0);
-            item.addView(name);
-            TextView note = new TextView(this);
-            note.setText(t.note);
-            note.setTextColor(t.color(HrlTheme.SUB));
-            note.setTypeface(mono);
-            note.setTextSize(12);
-            item.addView(note);
-            item.setOnClickListener(v -> {
-                d.dismiss();
-                applyTheme(t);
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(8);
-            list.addView(item, lp);
+            String line = sb.toString();
+            int pad = Math.max(0, (COLS - line.length()) / 2);
+            rows.add(new TermView.Row().add(spaces(pad), SEC0).add(line, toks[i]));
         }
-        d.setContentView(sv);
-        d.show();
     }
 
-    private void applyTheme(HrlTheme t) {
-        theme = t;
-        prefs.edit().putString(HrlTheme.KEY_THEME, theme.name).apply();
-        // rebuild the screen in the new colours, keep what was read
-        CharSequence st = status.getText();
-        boolean conn = connectedBar.getVisibility() == View.VISIBLE;
-        buildUi();
-        status.setText(st);
-        connectedBar.setVisibility(conn ? View.VISIBLE : View.GONE);
-        showLog = !showLog;
-        toggleLog();
-        showChannels();
+    private boolean connected() {
+        return link.isReady();
     }
 
-    // ---------------------------------------------------------------- permissions + scan
+    private boolean gmrsMode() {
+        return prefs.getBoolean(KEY_GMRS, false);
+    }
 
-    private boolean havePerms() {
+    private Set<String> bands() {
+        return new HashSet<>(prefs.getStringSet(KEY_BANDS, new HashSet<>(Arrays.asList("2M", "70CM"))));
+    }
+
+    private String bandsText() {
+        if (gmrsMode()) return "GMRS";
+        List<String> b = new ArrayList<>();
+        for (String x : Repeaters.HAM_BANDS) if (bands().contains(x)) b.add(x);
+        return b.isEmpty() ? "NONE" : String.join(" ", b);
+    }
+
+    private boolean km() {
+        return "km".equals(prefs.getString(KEY_UNITS, "mi"));
+    }
+
+    private int radiusIdx() {
+        return Math.max(0, Math.min(RADII.length - 1, prefs.getInt(KEY_RADIUS, 2)));
+    }
+
+    private String radiusText() {
+        return RADII[radiusIdx()] + (km() ? " KM" : " MI");
+    }
+
+    private double radiusKm() {
+        return km() ? RADII[radiusIdx()] : RADII[radiusIdx()] * Geo.KM_PER_MI;
+    }
+
+    private boolean hasLoc() {
+        return prefs.contains(KEY_LOC_LAT);
+    }
+
+    private double locLat() {
+        return Double.parseDouble(prefs.getString(KEY_LOC_LAT, "0"));
+    }
+
+    private double locLon() {
+        return Double.parseDouble(prefs.getString(KEY_LOC_LON, "0"));
+    }
+
+    private String locLabel() {
+        return hasLoc() ? prefs.getString(KEY_LOC_LABEL, "set") : "not set";
+    }
+
+    private Set<String> marks() {
+        return new HashSet<>(prefs.getStringSet(KEY_MARKS, new HashSet<>()));
+    }
+
+    private int channelCount() {
+        Proto.DevInfo d = devInfo;
+        return d != null && d.channelCount > 0 ? d.channelCount : 30;
+    }
+
+    private boolean encoderGood() {
+        return encoderOk >= 0 && encoderOk == encoderTotal && encoderTotal > 0;
+    }
+
+    private void buildMain(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        boolean conn = connected();
+        int nMarks = marks().size();
+
+        rows.add(new TermView.Row());
+        imgs.add(new TermView.Img(Logos.badge(theme), 1, 1, 12, 6));
+        rows.add(indent(14).add(" POCKETREPEATER ", HOT, true, true));
+        rows.add(indent(14).add("UV-Pro repeater programmer", SUB));
+        rows.add(indent(14).add(utcClock(), HOT));
+        rows.add(indent(14).add(localClock(), SUB));
+        rows.add(modeLine(indent(14), 30));
+        rows.add(new TermView.Row());
+        rows.add(new TermView.Row());
+        banner(rows, "POCKET");
+        rows.add(new TermView.Row());
+        banner(rows, "REPEATER");
+        rows.add(center("═══ by Hamer Radio Labs ═══", SUB, true));
+        rows.add(new TermView.Row());
+
+        // STATUS panel
+        List<TermView.Row> st = new ArrayList<>();
+        st.add(label("RADIO").add(fit(conn ? link.deviceName : "not connected", W - 10), conn ? STN : DIM, conn));
+        Proto.HtStatus hs = htStatus;
+        Proto.DevInfo di = devInfo;
+        if (di != null) {
+            String g = (hs != null && hs.currentRegion >= 0 ? "group " + (hs.currentRegion + 1) + " of " + di.regionCount : di.regionCount + " groups")
+                    + "  ·  " + channels.size() + " ch read";
+            st.add(label("GROUP").add(fit(g, W - 10), SEC0, false));
+        } else {
+            st.add(label("GROUP").add("not read yet", DIM));
+        }
+        st.add(label("ENCODER").add(encoderOk < 0 ? "not checked" : encoderOk + "/" + encoderTotal + (encoderGood() ? " match" : " MISMATCH"),
+                encoderOk < 0 ? DIM : encoderGood() ? STN : ALERT, encoderGood()));
+        st.add(label("LOCATION").add(fit(locLabel(), W - 10), hasLoc() ? SEC0 : ALERT, false));
+        st.add(label("SEARCH").add(fit(bandsText() + "  ·  " + radiusText(), W - 10), SEC0, false));
+        String lists = listsLoading ? "loading..." : String.format(Locale.US, "%,d ham  ·  %,d GMRS", Repeaters.ham.size(), Repeaters.gmrs.size());
+        st.add(label("LISTS").add(fit(lists, W - 10), Repeaters.ham.isEmpty() && !listsLoading ? ALERT : SEC0, false));
+        st.add(label("MARKED").add(nMarks + (nMarks == 1 ? " repeater" : " repeaters"), nMarks > 0 ? HOT : DIM, nMarks > 0));
+        File lb = lastBackup;
+        st.add(label("BACKUP").add(fit(lb == null ? "none yet" : backupWhen(lb), W - 10), lb == null ? DIM : SEC0, false));
+        panel(rows, "STATUS", SEC0, st);
+
+        int sR = HrlTheme.sec(0), sF = HrlTheme.sec(1), sL = HrlTheme.sec(2), sC = HrlTheme.sec(3), sH = HrlTheme.sec(4);
+
+        // [R] RADIO
+        List<TermView.Row> rd = new ArrayList<>();
+        rd.add(item(sR, 1, "Connect radio", SEC0, conn ? "[CONNECTED]" : "[OFF]", conn ? HOT : DIM, c -> go("radio")));
+        rd.add(item(sR, 2, "Read radio", SEC0, null, conn ? HOT : DIM, c -> readRadio()));
+        rd.add(item(sR, 3, "Radio channels", SEC0, "[" + channels.size() + "]", HOT, c -> go("chans")));
+        rd.add(item(sR, 4, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
+        rd.add(item(sR, 5, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
+        rd.add(item(sR, 6, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
+        section(rows, sR, 'R', "RADIO", rd);
+
+        // [F] FIND REPEATERS
+        boolean g = gmrsMode();
+        boolean fm = prefs.getBoolean(KEY_FMONLY, true);
+        List<TermView.Row> fr = new ArrayList<>();
+        fr.add(item(sF, 1, "Location", SEC0, fit(hasLoc() ? shortLoc() : "SET", 16), hasLoc() ? SUB : ALERT, c -> go("loc")));
+        fr.add(item(sF, 2, "Service", SEC0, g ? "GMRS" : "HAM", HOT, c -> {
+            prefs.edit().putBoolean(KEY_GMRS, !gmrsMode()).apply();
+            render(false);
+            showMessage(gmrsMode() ? "Searching GMRS repeaters" : "Searching ham repeaters", HOT);
+        }));
+        fr.add(item(sF, 3, "Bands", SEC0, g ? "GMRS" : bandsText(), g ? DIM : SUB, c -> {
+            if (gmrsMode()) showMessage("GMRS has one band. Switch Service to HAM to pick bands.", DIM);
+            else go("bands");
+        }));
+        fr.add(item(sF, 4, "Radius", SEC0, radiusText(), SUB, c -> {
+            prefs.edit().putInt(KEY_RADIUS, (radiusIdx() + 1) % RADII.length).apply();
+            render(false);
+        }));
+        fr.add(item(sF, 5, "FM only", SEC0, fm ? "[ON]" : "[OFF]", fm ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_FMONLY, !prefs.getBoolean(KEY_FMONLY, true)).apply();
+            render(false);
+        }));
+        fr.add(item(sF, 6, "Search", SEC0, "[GO]", HOT, c -> search()));
+        fr.add(item(sF, 7, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 8, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        section(rows, sF, 'F', "FIND REPEATERS", fr);
+
+        // [L] LISTS
+        List<TermView.Row> ls = new ArrayList<>();
+        ls.add(item(sL, 1, "Ham list (HearHam)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.ham.size()), HOT, c -> go("data")));
+        ls.add(item(sL, 2, "GMRS list (HearHam)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.gmrs.size()), HOT, c -> go("data")));
+        ls.add(item(sL, 3, "Download fresh lists", SEC0, "[NET]", SUB, c -> confirm(
+                "Download the latest repeater lists from HearHam? Needs internet once; everything else works offline.",
+                this::downloadLists)));
+        section(rows, sL, 'L', "LISTS", ls);
+
+        // [C] CONFIG
+        String pw = prefs.getString(KEY_POWER, "H");
+        boolean ts = prefs.getBoolean(KEY_TSQL, false);
+        List<TermView.Row> cf = new ArrayList<>();
+        cf.add(item(sC, 1, "Color theme", SEC0, theme.name, SUB, c -> go("themes")));
+        cf.add(item(sC, 2, "CRT scan lines", SEC0, crt ? "[ON]" : "[OFF]", crt ? HOT : DIM, c -> toggleCrt()));
+        cf.add(item(sC, 3, "Distance units", SEC0, km() ? "KM" : "MILES", SUB, c -> {
+            prefs.edit().putString(KEY_UNITS, km() ? "mi" : "km").apply();
+            render(false);
+        }));
+        cf.add(item(sC, 4, "New channel power", SEC0, pw.equals("H") ? "HIGH" : pw.equals("M") ? "MEDIUM" : "LOW", SUB, c -> {
+            String p = prefs.getString(KEY_POWER, "H");
+            prefs.edit().putString(KEY_POWER, p.equals("H") ? "M" : p.equals("M") ? "L" : "H").apply();
+            render(false);
+        }));
+        cf.add(item(sC, 5, "Tone squelch (RX tone)", SEC0, ts ? "[ON]" : "[OFF]", ts ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_TSQL, !prefs.getBoolean(KEY_TSQL, false)).apply();
+            render(false);
+        }));
+        cf.add(item(sC, 6, "Probe channel IDs", SEC0, probeResult >= 0 ? "[" + probeResult + "]" : "[TEST]", SUB, c -> probe()));
+        cf.add(item(sC, 7, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
+        section(rows, sC, 'C', "CONFIG", cf);
+
+        // [H] HELP
+        List<TermView.Row> hl = new ArrayList<>();
+        hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
+        hl.add(item(sH, 2, "GMRS on a UV-Pro", SEC0, null, HOT, c -> go("help:gmrs")));
+        hl.add(item(sH, 3, "About & credits", SEC0, null, HOT, c -> go("help:about")));
+        section(rows, sH, 'H', "HELP", hl);
+        rows.add(new TermView.Row());
+    }
+
+    private String shortLoc() {
+        return hasLoc() ? Geo.grid(locLat(), locLon()) : "SET";
+    }
+
+    // ================================================================ tool pages
+
+    private void pageHeader(List<TermView.Row> rows, List<TermView.Img> imgs, String title, String desc) {
+        rows.add(new TermView.Row());
+        imgs.add(new TermView.Img(Logos.badge(theme), 1, 1, 8, 4));
+        rows.add(indent(10).add(" " + title + " ", HOT, true, true));
+        rows.add(indent(10).add(fit(desc, COLS - 10), SUB));
+        rows.add(indent(10).add(utcClock(), HOT));
+        rows.add(modeLine(indent(10), COLS - 10));
+        rows.add(new TermView.Row());
+    }
+
+    /** "UV-PRO  ·  [ CONNECTED ]  v0.2" — the state always shows, the version only if it fits. */
+    private TermView.Row modeLine(TermView.Row r, int width) {
+        boolean conn = connected();
+        String badge = busy != null ? " BUSY " : conn ? " CONNECTED " : " NO RADIO ";
+        String ver = "  v" + versionName();
+        String head = "UV-PRO  ·  ";
+        if (head.length() + badge.length() + ver.length() > width) head = "UV-PRO · ";
+        if (head.length() + badge.length() > width) head = "";
+        r.add(head, SUB).add(badge, busy != null ? HOT : conn ? STN : DIM, true, true);
+        if (head.length() + badge.length() + ver.length() <= width) r.add(ver, DIM);
+        return r;
+    }
+
+    /** Wraps content rows (each at most W wide) in the double-line HRL frame. */
+    private void frame(List<TermView.Row> rows, List<TermView.Row> content) {
+        rows.add(new TermView.Row().add("╔═╡", FRAME).add(" HRL ", HOT, true, true).add("╞", FRAME)
+                .add("▰", LOGO3).add("▰", LOGO2).add("▰", LOGO1).add(rep('═', COLS - 13) + "╗", FRAME));
+        for (TermView.Row c : content) {
+            TermView.Row r = new TermView.Row().add("║ ", FRAME);
+            r.spans.addAll(c.spans);
+            r.add(spaces(Math.max(0, COLS - 3 - c.length())), FRAME).add("║", FRAME);
+            r.tap = c.tap;
+            r.pressTok = c.pressTok;
+            if (c.pressTo == 0) r.noPress();
+            else {
+                r.pressFrom = 1;
+                r.pressTo = COLS - 1;
+            }
+            rows.add(r);
+        }
+        rows.add(new TermView.Row().add("╚" + rep('═', COLS - 2) + "╝", FRAME));
+        rows.add(new TermView.Row());
+    }
+
+    private TermView.Row button(String label, int tok, Runnable action) {
+        TermView.Row r = new TermView.Row().add(" ► ", HOT).add("[ " + fit(label, W - 8) + " ]", tok);
+        r.tap = c -> action.run();
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private static TermView.Row text(String s, int tok) {
+        return new TermView.Row().add(fit(s, W), tok, false).noPress();
+    }
+
+    private static void para(List<TermView.Row> c, String s, int tok) {
+        for (String l : wrap(s, W)) c.add(text(l, tok));
+    }
+
+    private static TermView.Row blank() {
+        return new TermView.Row().noPress();
+    }
+
+    // ================================================================ radio: connect
+
+    private void buildRadio(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "CONNECT RADIO", "Bluetooth link to the UV-Pro");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (connected()) {
+            c.add(new TermView.Row().add("CONNECTED  ", SEC0, false).add(fit(link.deviceName, W - 11), STN).noPress());
+            Proto.DevInfo d = devInfo;
+            if (d != null) {
+                c.add(text("Firmware " + d.softVersion() + "  ·  " + d.channelCount + " ch  ·  " + d.regionCount + " groups", SUB));
+                c.add(text("GMRS radio: " + (d.gmrs ? "yes" : "no") + "  ·  DMR: " + (d.supportDmr ? "yes" : "no"), SUB));
+            }
+            c.add(blank());
+            c.add(button("Read radio again", HOT, this::readRadio));
+            c.add(button("Radio channels", HOT, () -> go("chans")));
+            c.add(button("Disconnect", SEC0, this::disconnect));
+            c.add(blank());
+        } else {
+            para(c, "1. Close the BTECH app (one app at a time can talk to the radio).", SEC0);
+            para(c, "2. Make sure the radio's Bluetooth is on.", SEC0);
+            para(c, "3. Scan, then tap your radio. It reads the radio and saves a backup right away.", SEC0);
+            c.add(blank());
+            c.add(button(scanning ? "Scanning..." : "Scan for radios", HOT, this::findRadio));
+            c.add(blank());
+            if (found.isEmpty()) {
+                c.add(text(scanning ? "Listening for radios..." : "Nothing found yet.", DIM));
+            } else {
+                List<ScanResult> list = new ArrayList<>(found.values());
+                list.sort((x, y) -> {
+                    int rx = isRadio(x) ? 0 : 1, ry = isRadio(y) ? 0 : 1;
+                    if (rx != ry) return rx - ry;
+                    return y.getRssi() - x.getRssi();
+                });
+                for (ScanResult r : list) {
+                    final BluetoothDevice dev = r.getDevice();
+                    String name = devName(r);
+                    boolean radio = isRadio(r);
+                    TermView.Row a = new TermView.Row().add(radio ? "► " : "  ", HOT)
+                            .add(fit(name != null ? name : "(no name)", W - 2), radio ? STN : DIM, radio);
+                    a.tap = col -> connect(dev);
+                    a.pressTok = SEC0;
+                    TermView.Row b = new TermView.Row().add("  " + dev.getAddress() + "  " + r.getRssi() + " dBm", DIM, false);
+                    b.tap = col -> connect(dev);
+                    b.pressTok = SEC0;
+                    c.add(a);
+                    c.add(b);
+                }
+            }
+            c.add(blank());
+        }
+        frame(rows, c);
+    }
+
+    private boolean haveBtPerms() {
         String[] need = Build.VERSION.SDK_INT >= 31
                 ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
                 : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
         List<String> missing = new ArrayList<>();
-        for (String p : need) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
+        for (String p : need) if (!granted(p)) missing.add(p);
         if (missing.isEmpty()) return true;
-        requestPermissions(missing.toArray(new String[0]), REQ_PERMS);
+        requestPermissions(missing.toArray(new String[0]), REQ_BT);
         return false;
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (code != REQ_PERMS) return;
-        for (int r : results) {
-            if (r != PackageManager.PERMISSION_GRANTED) {
-                setStatus("Bluetooth permission is needed to talk to the radio.", HrlTheme.ALERT);
-                return;
-            }
-        }
-        findRadio();
     }
 
     private BluetoothAdapter adapter() {
@@ -373,10 +717,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void findRadio() {
-        if (!havePerms()) return;
+        if (!haveBtPerms()) return;
         BluetoothAdapter a = adapter();
         if (a == null) {
-            setStatus("This phone has no Bluetooth.", HrlTheme.ALERT);
+            showMessage("This phone has no Bluetooth", ALERT);
             return;
         }
         if (!a.isEnabled()) {
@@ -385,20 +729,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         scanner = a.getBluetoothLeScanner();
         if (scanner == null) {
-            setStatus("Bluetooth LE scanner not available.", HrlTheme.ALERT);
+            showMessage("Bluetooth LE scanner not available", ALERT);
             return;
         }
         stopScan();
         found.clear();
-        devicesBox.removeAllViews();
         scanning = true;
         scanner.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCb);
-        setStatus("Looking for radios (8 s)... tap yours when it shows up.", HrlTheme.HOT);
-        ui.postDelayed(() -> {
+        render(false);
+        handler.postDelayed(() -> {
             if (scanning) {
                 stopScan();
-                setStatus(found.isEmpty() ? "No Bluetooth devices found. Is the radio's Bluetooth on?"
-                        : "Scan done. Tap your radio.", found.isEmpty() ? HrlTheme.ALERT : HrlTheme.SUB);
+                render(false);
+                showMessage(found.isEmpty() ? "No Bluetooth devices found. Is the radio's Bluetooth on?" : "Scan done. Tap your radio.",
+                        found.isEmpty() ? ALERT : HOT);
             }
         }, 8000);
     }
@@ -416,19 +760,21 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private final ScanCallback scanCb = new ScanCallback() {
         @Override
         public void onScanResult(int type, ScanResult r) {
-            BluetoothDevice d = r.getDevice();
-            String name = d.getName();
-            if (name == null && r.getScanRecord() != null) name = r.getScanRecord().getDeviceName();
-            if (name == null && !isRadio(r)) return;
-            boolean isNew = !found.containsKey(d.getAddress());
-            found.put(d.getAddress(), r);
-            if (isNew) ui.post(MainActivity.this::showDevices);
+            if (devName(r) == null && !isRadio(r)) return;
+            boolean isNew = !found.containsKey(r.getDevice().getAddress());
+            found.put(r.getDevice().getAddress(), r);
+            if (isNew && screen.equals("radio")) handler.post(() -> render(false));
         }
     };
 
-    private static boolean isRadio(ScanResult r) {
+    private static String devName(ScanResult r) {
         String name = r.getDevice().getName();
         if (name == null && r.getScanRecord() != null) name = r.getScanRecord().getDeviceName();
+        return name;
+    }
+
+    private static boolean isRadio(ScanResult r) {
+        String name = devName(r);
         if (name != null && RADIO_NAME.matcher(name).matches()) return true;
         if (r.getScanRecord() != null && r.getScanRecord().getServiceUuids() != null) {
             for (ParcelUuid u : r.getScanRecord().getServiceUuids()) {
@@ -438,48 +784,28 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         return false;
     }
 
-    private void showDevices() {
-        devicesBox.removeAllViews();
-        List<ScanResult> list = new ArrayList<>(found.values());
-        list.sort((x, y) -> {
-            int rx = isRadio(x) ? 0 : 1, ry = isRadio(y) ? 0 : 1;
-            if (rx != ry) return rx - ry;
-            return y.getRssi() - x.getRssi();
-        });
-        for (ScanResult r : list) {
-            BluetoothDevice d = r.getDevice();
-            String name = d.getName();
-            if (name == null && r.getScanRecord() != null) name = r.getScanRecord().getDeviceName();
-            boolean radio = isRadio(r);
-            TextView t = button((radio ? "► " : "  ") + (name != null ? name : "(no name)")
-                    + "\n  " + d.getAddress() + "  " + r.getRssi() + " dBm", v -> connect(d));
-            t.setGravity(Gravity.START);
-            t.setTextColor(c(radio ? HrlTheme.HOT : HrlTheme.DIM));
-            t.setTypeface(radio ? monoBold : mono);
-            t.setTextSize(13);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(6);
-            devicesBox.addView(t, lp);
-        }
-    }
-
-    // ---------------------------------------------------------------- radio actions
-
     private void connect(BluetoothDevice d) {
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
         stopScan();
-        devicesBox.removeAllViews();
-        setStatus("Connecting to " + (d.getName() != null ? d.getName() : d.getAddress()) + "...", HrlTheme.HOT);
+        setBusy("Connecting to " + (d.getName() != null ? d.getName() : d.getAddress()) + "...");
+        render(false);
         worker.execute(() -> {
             try {
                 if (link.connect(d, 15000)) {
-                    setStatus("Connected to " + link.deviceName + ". Tap READ RADIO.", HrlTheme.STN);
-                    ui.post(() -> connectedBar.setVisibility(View.VISIBLE));
-                    readRadioNow();
+                    setBusy(null);
+                    showMessage("Connected to " + link.deviceName, STN);
+                    readAll();
                 } else {
-                    setStatus("Couldn't connect: " + link.failReason()
-                            + ". Make sure the BTECH app is closed and try again.", HrlTheme.ALERT);
+                    setBusy(null);
+                    showMessage("Couldn't connect: " + link.failReason() + ". Close the BTECH app and try again.", ALERT);
                 }
             } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
             }
         });
     }
@@ -487,86 +813,115 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void disconnect() {
         stopScan();
         link.close();
-        connectedBar.setVisibility(View.GONE);
-        setStatus("Disconnected.", HrlTheme.SUB);
+        devInfo = null;
+        htStatus = null;
+        refresh();
+        showMessage("Disconnected", DIM);
     }
+
+    @Override
+    public void onDisconnected() {
+        showMessage("Radio disconnected", ALERT);
+        refresh();
+    }
+
+    @Override
+    public void onLog(String line) {
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        synchronized (log) {
+            log.append(ts).append(' ').append(line).append('\n');
+            if (log.length() > 80000) log.delete(0, log.length() - 60000);
+        }
+        if (screen.equals("log")) refresh();
+    }
+
+    // ================================================================ radio: read
 
     private void readRadio() {
-        if (!link.isReady()) {
-            setStatus("Not connected.", HrlTheme.ALERT);
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            go("radio");
             return;
         }
-        worker.execute(this::readRadioNow);
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                readAll();
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+        });
     }
 
-    /** Runs on the worker thread. Reads device info, status and every channel, then saves a backup. */
-    private void readRadioNow() {
+    /** Worker thread. Reads info, status and every channel, checks the encoder, saves a backup. */
+    private boolean readAll() throws InterruptedException {
         try {
-            setStatus("Reading radio info...", HrlTheme.HOT);
+            setBusy("Reading radio info...");
             Proto.Msg m = link.request(Proto.getDevInfo(), 3000);
             if (m == null || m.status() != Proto.OK) {
-                setStatus("Radio didn't answer the info request" + (m != null ? " (" + Proto.statusName(m.status()) + ")" : "") + ".", HrlTheme.ALERT);
-                return;
+                showMessage("Radio didn't answer the info request" + (m != null ? " (" + Proto.statusName(m.status()) + ")" : ""), ALERT);
+                return false;
             }
             devInfo = Proto.DevInfo.decode(m.body);
             onLog("device: " + devInfo.toString().replace('\n', ' '));
-
-            htStatus = null;
             m = link.request(Proto.getHtStatus(), 3000);
-            if (m != null && m.status() == Proto.OK) {
-                htStatus = Proto.HtStatus.decode(m.body);
-                onLog("status: group " + (htStatus.currentRegion + 1) + " channel " + (htStatus.currentChannel + 1));
-            }
+            htStatus = m != null && m.status() == Proto.OK ? Proto.HtStatus.decode(m.body) : null;
 
-            int count = devInfo.channelCount > 0 ? devInfo.channelCount : 30;
+            int count = channelCount();
             List<Channel> got = new ArrayList<>();
-            int encoderOk = 0;
+            int ok = 0;
             for (int i = 0; i < count; i++) {
-                setStatus("Reading channel " + (i + 1) + " of " + count + "...", HrlTheme.HOT);
+                setBusy("Reading channel " + (i + 1) + " of " + count + "...");
                 m = link.request(Proto.readRfCh(i), 3000);
                 if (m == null) {
-                    setStatus("Radio stopped answering at channel " + (i + 1) + ". Nothing was changed on the radio.", HrlTheme.ALERT);
-                    return;
+                    showMessage("Radio stopped answering at channel " + (i + 1) + ". Nothing was changed.", ALERT);
+                    return false;
                 }
                 if (m.status() != Proto.OK) {
                     onLog("channel " + (i + 1) + ": " + Proto.statusName(m.status()));
                     continue;
                 }
                 Channel ch = Channel.decode(m.body, 1, m.body.length - 1);
-                if (Arrays.equals(ch.encode(), ch.raw)) encoderOk++;
+                if (Arrays.equals(ch.encode(), ch.raw)) ok++;
                 else onLog("ENCODER MISMATCH ch " + (i + 1) + "\n  radio " + Bits.hex(ch.raw) + "\n  ours  " + Bits.hex(ch.encode()));
                 got.add(ch);
             }
-            String json = Backup.build(VERSION, link.deviceName, devInfo, htStatus, got);
-            lastBackup = Backup.save(this, json);
-            int ok = encoderOk;
-            ui.post(() -> {
+            synchronized (channels) {
                 channels.clear();
                 channels.addAll(got);
-                showChannels();
-                status.setText("Read " + got.size() + " channels. Backup saved:\n" + lastBackup.getName()
-                        + "\nEncoder check: " + ok + "/" + got.size() + (ok == got.size() ? " match ✓" : " (see log)"));
-                status.setTextColor(c(ok == got.size() ? HrlTheme.STN : HrlTheme.ALERT));
-            });
-        } catch (InterruptedException ignored) {
+            }
+            encoderOk = ok;
+            encoderTotal = got.size();
+            String json = Backup.build(versionName(), link.deviceName, devInfo, htStatus, got);
+            lastBackup = Backup.save(this, json);
+            showMessage("Read " + got.size() + " channels · backup saved · encoder " + ok + "/" + got.size(),
+                    ok == got.size() ? STN : ALERT);
+            return true;
+        } catch (InterruptedException e) {
+            throw e;
         } catch (Exception e) {
             onLog("error: " + e);
-            setStatus("Error while reading: " + e.getMessage(), HrlTheme.ALERT);
+            showMessage("Error while reading: " + e.getMessage(), ALERT);
+            return false;
         }
     }
 
-    /** Read-only test: how many channel IDs does the radio answer beyond the reported count? */
     private void probe() {
-        if (!link.isReady() || devInfo == null) {
-            setStatus("Read the radio first.", HrlTheme.ALERT);
+        if (!connected() || devInfo == null) {
+            showMessage("Connect and read the radio first", ALERT);
             return;
         }
+        if (busy != null) return;
         worker.execute(() -> {
             try {
-                int start = devInfo.channelCount;
-                int last = start - 1;
+                int start = devInfo.channelCount, last = start - 1;
                 for (int i = start; i < 256; i++) {
-                    setStatus("Probing channel ID " + i + "...", HrlTheme.HOT);
+                    setBusy("Probing channel ID " + i + " (read only)...");
                     Proto.Msg m = link.request(Proto.readRfCh(i), 2000);
                     if (m == null || m.status() != Proto.OK) {
                         onLog("probe: id " + i + " -> " + (m == null ? "no reply" : Proto.statusName(m.status())));
@@ -576,58 +931,1191 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     onLog("probe: id " + i + " -> " + (ch.isEmpty() ? "(empty)" : Channel.mhz(ch.rxHz) + " " + ch.name()));
                     last = i;
                 }
-                int extra = last - start + 1;
-                setStatus("Probe done: radio reports " + start + " channels; IDs 0-" + last + " answer"
-                        + (extra > 0 ? " (" + extra + " more than reported)." : ".") + " Nothing was written.", HrlTheme.STN);
+                probeResult = last + 1;
+                showMessage("Probe: radio reports " + start + " channels; IDs 0-" + last + " answer. Nothing was written.", STN);
             } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
             }
         });
     }
 
-    // ---------------------------------------------------------------- channel list
+    // ================================================================ radio: channels
 
-    private void showChannels() {
-        channelsBox.removeAllViews();
-        if (devInfo != null) {
-            String g = htStatus != null && htStatus.currentRegion >= 0
-                    ? "Channel group " + (htStatus.currentRegion + 1) + " of " + devInfo.regionCount
-                    : devInfo.regionCount + " channel groups";
-            info.setText(link.deviceName + "  ·  fw " + devInfo.softVersion() + "\n" + g
-                    + "  ·  " + devInfo.channelCount + " channels per read");
+    private void buildChannels(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        Proto.HtStatus hs = htStatus;
+        pageHeader(rows, imgs, "RADIO CHANNELS", hs != null && hs.currentRegion >= 0
+                ? "Channel group " + (hs.currentRegion + 1) + " as last read" : "As last read from the radio");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        List<Channel> list;
+        synchronized (channels) {
+            list = new ArrayList<>(channels);
         }
-        if (channels.isEmpty()) return;
-        channelsBox.addView(text(String.format(Locale.US, "%-3s %-10s %-9s %-8s %s", "CH", "NAME", "RX MHz", "OFFSET", "TONE  BW PWR"),
-                HrlTheme.DIM, 11, true));
-        int i = 0;
-        for (Channel ch : channels) {
-            String line;
-            if (ch.isEmpty()) {
-                line = String.format(Locale.US, "%-3d %s", ch.id + 1, "(empty)");
-            } else {
-                String mod = ch.rxMod != 0 ? " " + Channel.MODS[ch.rxMod & 3] : "";
-                line = String.format(Locale.US, "%-3d %-10s %-9s %-8s %s %s %s%s%s",
-                        ch.id + 1, ch.name(), Channel.mhz(ch.rxHz), ch.offset(),
-                        ch.toneSummary().isEmpty() ? "-" : ch.toneSummary(),
-                        ch.wide ? "W" : "N", ch.power(), mod, ch.scan ? "" : " noscan");
+        if (list.isEmpty()) {
+            para(c, "Nothing read yet. Connect the radio and it reads every channel in the current group.", DIM);
+            c.add(blank());
+            c.add(button("Connect radio", HOT, () -> go("radio")));
+        } else {
+            c.add(new TermView.Row().add("CH NAME       RX MHZ   OFFSET TONE", DIM).noPress());
+            for (int i = 0; i < list.size(); i++) {
+                Channel ch = list.get(i);
+                TermView.Row r = new TermView.Row().add(String.format(Locale.US, "%02d ", ch.id + 1), HOT);
+                if (ch.isEmpty()) {
+                    r.add("(empty)", DIM, false);
+                } else {
+                    String tone = ch.toneSummary().replace("TSQL ", "TS").replace("T ", "T").replace(" / R ", "/");
+                    r.add(pad(ch.name(), 10) + " ", HrlTheme.sec(i), true)
+                            .add(String.format(Locale.US, "%-8s %-6s %s", fit(Channel.mhz(ch.rxHz), 8),
+                                    ch.txDisable ? "RXONLY" : ch.offset().equals("simplex") ? "simplx" : ch.offset(),
+                                    fit(tone, 9)), SEC0, false);
+                }
+                c.add(r.noPress());
             }
-            TextView t = text(line, ch.isEmpty() ? HrlTheme.DIM : HrlTheme.sec(i++), 11, false);
-            t.setPadding(0, dp(3), 0, dp(3));
-            channelsBox.addView(t);
+            c.add(blank());
+            c.add(button("Read radio again", HOT, this::readRadio));
         }
+        c.add(blank());
+        frame(rows, c);
     }
 
-    // ---------------------------------------------------------------- export
+    // ================================================================ backups
+
+    private static String backupWhen(File f) {
+        // PocketRepeater-backup-20261213-153012.json
+        String n = f.getName().replace("PocketRepeater-backup-", "").replace(".json", "");
+        if (n.length() == 15) return n.substring(4, 6) + "/" + n.substring(6, 8) + " " + n.substring(9, 11) + ":" + n.substring(11, 13);
+        return n;
+    }
+
+    private void buildRestore(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "RESTORE A BACKUP", "Put the radio back how it was");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        para(c, "Every read saves a backup. Restoring writes all of that backup's channels back into the radio's "
+                + "current channel group, then reads each one back to check it.", SEC0);
+        c.add(blank());
+        File[] files = Backup.list(this);
+        if (files.length == 0) c.add(text("No backups yet.", DIM));
+        int n = 0;
+        for (File f : files) {
+            if (n++ >= 25) break;
+            int group = -1, chs = 0;
+            try {
+                Backup.Saved s = Backup.load(f);
+                group = s.group;
+                chs = s.raws.size();
+            } catch (Exception ignored) {
+            }
+            String line = backupWhen(f) + "  ·  " + (group > 0 ? "group " + group : "group ?") + "  ·  " + chs + " ch";
+            TermView.Row r = new TermView.Row().add("► ", HOT).add(fit(line, W - 2), SEC0, false);
+            r.tap = col -> restore(f);
+            r.pressTok = SEC0;
+            c.add(r);
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void restore(File f) {
+        if (!readyToWrite()) return;
+        Backup.Saved s;
+        try {
+            s = Backup.load(f);
+        } catch (Exception e) {
+            showMessage("Can't read that backup: " + e.getMessage(), ALERT);
+            return;
+        }
+        Proto.HtStatus hs = htStatus;
+        int cur = hs != null && hs.currentRegion >= 0 ? hs.currentRegion + 1 : -1;
+        String warn = s.group > 0 && cur > 0 && s.group != cur
+                ? "\n\nCareful: this backup is from group " + s.group + " but the radio is on group " + cur
+                + ". It will be written into group " + cur + "." : "";
+        final Backup.Saved saved = s;
+        confirm("Write " + s.raws.size() + " channels from the " + backupWhen(f) + " backup into the radio?" + warn
+                + "\n\nThe radio is read and backed up first.", () -> worker.execute(() -> {
+            try {
+                if (!readAll()) return;
+                int i = 0;
+                for (byte[] raw : saved.raws) {
+                    i++;
+                    setBusy("Restoring channel " + i + " of " + saved.raws.size() + "...");
+                    if (!writeAndVerify(raw)) {
+                        showMessage("Stopped at channel " + ((raw[0] & 0xFF) + 1) + ". Check the log.", ALERT);
+                        return;
+                    }
+                }
+                readAll();
+                showMessage("Restored " + saved.raws.size() + " channels", STN);
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+        }));
+    }
+
+    /** Worker thread. Writes one channel record and reads it back. */
+    private boolean writeAndVerify(byte[] chBytes) throws InterruptedException {
+        int id = chBytes[0] & 0xFF;
+        Proto.Msg m = link.request(Proto.encode(Proto.CMD_WRITE_RF_CH, chBytes), 4000);
+        if (m == null || m.status() != Proto.OK) {
+            onLog("write ch " + (id + 1) + " failed: " + (m == null ? "no reply" : Proto.statusName(m.status())));
+            return false;
+        }
+        m = link.request(Proto.readRfCh(id), 3000);
+        if (m == null || m.status() != Proto.OK) {
+            onLog("read-back ch " + (id + 1) + " failed");
+            return false;
+        }
+        Channel back = Channel.decode(m.body, 1, m.body.length - 1);
+        if (!Arrays.equals(back.raw, chBytes)) {
+            onLog("VERIFY MISMATCH ch " + (id + 1) + "\n  sent " + Bits.hex(chBytes) + "\n  read " + Bits.hex(back.raw));
+            return false;
+        }
+        synchronized (channels) {
+            for (int i = 0; i < channels.size(); i++) if (channels.get(i).id == id) channels.set(i, back);
+        }
+        return true;
+    }
+
+    private boolean readyToWrite() {
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            return false;
+        }
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return false;
+        }
+        if (!encoderGood()) {
+            showMessage("Writing stays off until the encoder check passes on your radio (see the log)", ALERT);
+            return false;
+        }
+        return true;
+    }
 
     private void exportBackup() {
-        if (lastBackup == null || !lastBackup.exists()) {
-            setStatus("No backup yet. Tap READ RADIO first.", HrlTheme.ALERT);
+        File lb = lastBackup;
+        if (lb == null || !lb.exists()) {
+            showMessage("No backup yet. Read the radio first.", ALERT);
             return;
         }
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/json");
-        i.putExtra(Intent.EXTRA_TITLE, lastBackup.getName());
+        i.putExtra(Intent.EXTRA_TITLE, lb.getName());
         startActivityForResult(i, REQ_EXPORT);
+    }
+
+    // ================================================================ find: location
+
+    private void buildLocation(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "SEARCH LOCATION", "Where to look for repeaters");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        c.add(new TermView.Row().add(pad("NOW", 10), SEC0).add(fit(locLabel(), W - 10), hasLoc() ? HOT : ALERT).noPress());
+        if (hasLoc()) {
+            c.add(new TermView.Row().add(pad("GRID", 10), SEC0).add(Geo.grid(locLat(), locLon()), SUB).noPress());
+            c.add(new TermView.Row().add(pad("LAT/LON", 10), SEC0)
+                    .add(String.format(Locale.US, "%.4f, %.4f", locLat(), locLon()), SUB).noPress());
+        }
+        c.add(blank());
+        c.add(button("Use phone GPS", HOT, this::useGps));
+        c.add(button("Enter grid square", HOT, () -> textDialog("GRID SQUARE",
+                "4 or 6 characters, e.g. DM13 or DM13jc.", "", false, v -> {
+                    double[] ll = Geo.gridToLatLon(v);
+                    if (ll == null) {
+                        showMessage("That isn't a grid square", ALERT);
+                        return false;
+                    }
+                    setLoc(ll[0], ll[1], "Grid " + v.substring(0, 4).toUpperCase(Locale.US) + v.substring(4).toLowerCase(Locale.US));
+                    return true;
+                })));
+        c.add(button("Enter lat/lon", HOT, () -> textDialog("LAT/LON",
+                "Decimal degrees, e.g. 33.1434, -117.1661", "", false, v -> {
+                    double[] ll = Geo.parseLatLon(v);
+                    if (ll == null) {
+                        showMessage("Use two numbers, like 33.14, -117.16", ALERT);
+                        return false;
+                    }
+                    setLoc(ll[0], ll[1], String.format(Locale.US, "%.3f, %.3f", ll[0], ll[1]));
+                    return true;
+                })));
+        c.add(button("Near a city or town", HOT, () -> textDialog("CITY",
+                "A city or town in the repeater list, e.g. Escondido. Works offline.", "", false, v -> {
+                    if (Repeaters.ham.isEmpty() && Repeaters.gmrs.isEmpty()) {
+                        showMessage("No repeater list loaded yet", ALERT);
+                        return false;
+                    }
+                    double[] cc = Repeaters.cityCenter(v);
+                    if (cc == null) {
+                        showMessage("No repeaters listed in \"" + v + "\". Try a nearby town or a grid square.", ALERT);
+                        return false;
+                    }
+                    setLoc(cc[0], cc[1], "Near " + v.trim());
+                    return true;
+                })));
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void setLoc(double lat, double lon, String label) {
+        prefs.edit().putString(KEY_LOC_LAT, String.valueOf(lat)).putString(KEY_LOC_LON, String.valueOf(lon))
+                .putString(KEY_LOC_LABEL, label).apply();
+        refresh();
+        showMessage("Location: " + label + " (" + Geo.grid(lat, lon) + ")", HOT);
+    }
+
+    private void useGps() {
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION) && !granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+            return;
+        }
+        lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+        if (lm == null) {
+            showMessage("No location service on this phone", ALERT);
+            return;
+        }
+        Location best = null;
+        for (String p : lm.getProviders(true)) {
+            try {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            } catch (Exception ignored) {
+            }
+        }
+        if (best != null && System.currentTimeMillis() - best.getTime() < 10 * 60_000) {
+            gotFix(best);
+            return;
+        }
+        String provider = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
+                : lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
+        if (provider == null) {
+            showMessage("Location is off. Turn it on, or enter a grid square.", ALERT);
+            return;
+        }
+        stopGps();
+        gpsListener = new LocationListener() {
+            @Override
+            public void onLocationChanged(Location l) {
+                stopGps();
+                gotFix(l);
+            }
+
+            @Override
+            public void onStatusChanged(String p, int s, Bundle b) {
+            }
+
+            @Override
+            public void onProviderEnabled(String p) {
+            }
+
+            @Override
+            public void onProviderDisabled(String p) {
+            }
+        };
+        lm.requestLocationUpdates(provider, 0, 0, gpsListener, Looper.getMainLooper());
+        showMessage("Getting a GPS fix...", HOT);
+        final LocationListener mine = gpsListener;
+        handler.postDelayed(() -> {
+            if (gpsListener == mine) {
+                stopGps();
+                showMessage("No GPS fix after 45 s. Try outside, or enter a grid square.", ALERT);
+            }
+        }, 45_000);
+    }
+
+    private void gotFix(Location l) {
+        setLoc(l.getLatitude(), l.getLongitude(), "GPS " + Geo.grid(l.getLatitude(), l.getLongitude()));
+    }
+
+    private void stopGps() {
+        if (lm != null && gpsListener != null) {
+            try {
+                lm.removeUpdates(gpsListener);
+            } catch (Exception ignored) {
+            }
+        }
+        gpsListener = null;
+    }
+
+    // ================================================================ find: bands
+
+    private void buildBands(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "BANDS", "Which ham bands to search");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        Set<String> on = bands();
+        String[] notes = {"144-148 MHz", "222-225 MHz (not on UV-Pro)", "420-450 MHz"};
+        for (int i = 0; i < Repeaters.HAM_BANDS.length; i++) {
+            final String b = Repeaters.HAM_BANDS[i];
+            boolean sel = on.contains(b);
+            TermView.Row r = new TermView.Row().add(sel ? "[x] " : "[ ] ", sel ? HOT : SEC0)
+                    .add(pad(b, 7), sel ? HOT : SEC0, sel).add(notes[i], SUB, false);
+            r.tap = col -> {
+                Set<String> s = bands();
+                if (!s.remove(b)) s.add(b);
+                prefs.edit().putStringSet(KEY_BANDS, s).apply();
+                render(false);
+            };
+            r.pressTok = SEC0;
+            c.add(r);
+        }
+        c.add(blank());
+        para(c, "For GMRS repeaters, switch Service to GMRS on the main menu.", DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    // ================================================================ find: results
+
+    private void search() {
+        if (!hasLoc()) {
+            showMessage("Set a location first", ALERT);
+            go("loc");
+            return;
+        }
+        if (listsLoading) {
+            showMessage("Repeater lists are still loading", HOT);
+            return;
+        }
+        if (!gmrsMode() && bands().isEmpty()) {
+            showMessage("Pick at least one band", ALERT);
+            go("bands");
+            return;
+        }
+        results = Repeaters.search(gmrsMode(), bands(), prefs.getBoolean(KEY_FMONLY, true),
+                locLat(), locLon(), radiusKm(), MAX_RESULTS);
+        go("results");
+    }
+
+    private String dist(double kmVal) {
+        double v = km() ? kmVal : kmVal / Geo.KM_PER_MI;
+        return (v < 10 ? String.format(Locale.US, "%.1f", v) : String.valueOf(Math.round(v))) + (km() ? "km" : "mi");
+    }
+
+    /** Two rows per repeater; tapping either marks/unmarks it. */
+    private void addRepeaterRows(List<TermView.Row> c, Repeater r, Set<String> marks, int i) {
+        boolean on = marks.contains(r.key());
+        TermView.Tap tap = col -> toggleMark(r);
+        TermView.Row a = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0)
+                .add(pad(fit(r.call.isEmpty() ? "?" : r.call, 8), 8) + " ", on ? HOT : HrlTheme.sec(i), true)
+                .add(r.freq() + " ", SEC0, false)
+                .add(pad(r.offset(), 7), SUB, false)
+                .add(fit(r.tone(), W - 31), STN, false);
+        a.tap = tap;
+        a.pressTok = SEC0;
+        String where = dist(r.km) + " " + Geo.compass(r.bearing);
+        String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
+        TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
+                .add(fit(r.city + extra, W - 14), r.fm ? SUB : ALERT, false);
+        b.tap = tap;
+        b.pressTok = SEC0;
+        c.add(a);
+        c.add(b);
+    }
+
+    private void toggleMark(Repeater r) {
+        Set<String> m = marks();
+        boolean added;
+        if (m.remove(r.key())) added = false;
+        else {
+            m.add(r.key());
+            added = true;
+        }
+        prefs.edit().putStringSet(KEY_MARKS, m).apply();
+        render(false);
+        showMessage((added ? "Marked " : "Unmarked ") + r.call + "  ·  " + m.size() + " marked", added ? HOT : DIM);
+    }
+
+    private void buildResults(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, gmrsMode() ? "GMRS REPEATERS" : "REPEATERS",
+                results.size() + " within " + radiusText().toLowerCase(Locale.US) + " of " + locLabel());
+        Set<String> m = marks();
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        c.add(new TermView.Row().add(pad("SEARCH", 10), SEC0).add(fit(bandsText() + "  ·  " + radiusText()
+                + (prefs.getBoolean(KEY_FMONLY, true) ? "  ·  FM ONLY" : ""), W - 10), SUB).noPress());
+        c.add(new TermView.Row().add(pad("MARKED", 10), SEC0).add(m.size() + " (tap a repeater to mark it)", m.size() > 0 ? HOT : DIM).noPress());
+        c.add(blank());
+        if (!results.isEmpty()) {
+            final int n = Math.min(10, results.size());
+            c.add(button("Mark nearest " + n, HOT, () -> {
+                Set<String> s = marks();
+                for (int i = 0; i < n; i++) s.add(results.get(i).key());
+                prefs.edit().putStringSet(KEY_MARKS, s).apply();
+                render(false);
+                showMessage(s.size() + " marked", HOT);
+            }));
+            c.add(button("Unmark all", SEC0, this::clearMarks));
+            c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
+            c.add(blank());
+            c.add(new TermView.Row().add("    CALL     MHZ     OFFSET TONE", DIM).noPress());
+            for (int i = 0; i < results.size(); i++) addRepeaterRows(c, results.get(i), m, i);
+            if (results.size() >= MAX_RESULTS) {
+                c.add(blank());
+                para(c, "Showing the nearest " + MAX_RESULTS + ". Shrink the radius to see fewer.", DIM);
+            }
+        } else if (Repeaters.ham.isEmpty() && Repeaters.gmrs.isEmpty()) {
+            para(c, "No repeater list loaded. Use LISTS > Download fresh lists once while you have internet.", ALERT);
+        } else if (gmrsMode() && Repeaters.gmrs.isEmpty()) {
+            para(c, "No GMRS list loaded. HearHam has GMRS lists for CA, OR, WA and ID: use LISTS > Download fresh lists.", ALERT);
+        } else {
+            para(c, "Nothing found. Try a bigger radius, more bands, or turn FM only off.", DIM);
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void clearMarks() {
+        confirm("Unmark every repeater?", () -> {
+            prefs.edit().putStringSet(KEY_MARKS, new HashSet<>()).apply();
+            render(false);
+            showMessage("All unmarked", DIM);
+        });
+    }
+
+    /** Marked repeaters that are still in the loaded lists, nearest to the search location first. */
+    private List<Repeater> markedRepeaters() {
+        List<Repeater> out = new ArrayList<>();
+        for (String k : marks()) {
+            Repeater r = Repeaters.byKey(k);
+            if (r == null) continue;
+            if (hasLoc()) {
+                r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
+                r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+            }
+            out.add(r);
+        }
+        Collections.sort(out, (a, b) -> Double.compare(a.km, b.km));
+        return out;
+    }
+
+    private void buildMarked(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        List<Repeater> list = markedRepeaters();
+        pageHeader(rows, imgs, "MARKED", list.size() + " repeaters ready to push");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (list.isEmpty()) {
+            para(c, "Nothing marked. Search, then tap repeaters to mark the ones you want in the radio.", DIM);
+            c.add(blank());
+            c.add(button("Search now", HOT, this::search));
+        } else {
+            c.add(button("Push to radio (" + list.size() + ")", HOT, () -> go("push")));
+            c.add(button("Unmark all", SEC0, this::clearMarks));
+            c.add(blank());
+            Set<String> m = marks();
+            for (int i = 0; i < list.size(); i++) addRepeaterRows(c, list.get(i), m, i);
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    // ================================================================ push
+
+    private int startChannel() {
+        return Math.max(1, Math.min(channelCount(), prefs.getInt(KEY_START, 1)));
+    }
+
+    private static String tagText(int st) {
+        switch (st) {
+            case ST_OK: return "[ OK ]";
+            case ST_FAIL: return "[FAIL]";
+            default: return "[ -- ]";
+        }
+    }
+
+    private static int tagTok(int st) {
+        return st == ST_OK ? HOT : st == ST_FAIL ? ALERT : DIM;
+    }
+
+    private static String dots(String label, int width) {
+        StringBuilder sb = new StringBuilder(fit(label, width - 1)).append(' ');
+        while (sb.length() < width) sb.append('.');
+        return sb.toString();
+    }
+
+    private void checkRow(List<TermView.Row> c, String label, String value, int st) {
+        c.add(new TermView.Row().add(dots(label, 16) + " " + pad(fit(value, 16), 16), SEC0, false)
+                .add(" " + tagText(st), tagTok(st)).noPress());
+    }
+
+    private boolean rxOnlyFor(Repeater r) {
+        Proto.DevInfo d = devInfo;
+        return r.band().equals("GMRS") && (d == null || !d.gmrs);
+    }
+
+    private void buildPush(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        List<Repeater> list = markedRepeaters();
+        pageHeader(rows, imgs, "PUSH TO RADIO", "Write marked repeaters into channels");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        boolean conn = connected();
+        int count = channelCount();
+        int start = startChannel();
+        int fits = Math.max(0, Math.min(list.size(), count - start + 1));
+        checkRow(c, "Radio", conn ? "connected" : "not connected", conn ? ST_OK : ST_FAIL);
+        checkRow(c, "Channels read", channels.isEmpty() ? "no" : channels.size() + " ch", channels.isEmpty() ? ST_FAIL : ST_OK);
+        checkRow(c, "Encoder check", encoderOk < 0 ? "not yet" : encoderOk + "/" + encoderTotal, encoderGood() ? ST_OK : ST_FAIL);
+        checkRow(c, "Marked", list.size() + " repeaters", list.isEmpty() ? ST_FAIL : ST_OK);
+        Proto.HtStatus hs = htStatus;
+        checkRow(c, "Channel group", hs != null && hs.currentRegion >= 0 ? "group " + (hs.currentRegion + 1) : "unknown", hs != null ? ST_OK : ST_INFO);
+        c.add(blank());
+        if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
+        c.add(button("Start at channel " + start, HOT, () -> textDialog("START CHANNEL",
+                "First channel to fill (1-" + count + "). Marked repeaters go in order, nearest first.",
+                String.valueOf(start), false, v -> {
+                    try {
+                        int n = Integer.parseInt(v.trim());
+                        if (n < 1 || n > count) throw new NumberFormatException();
+                        prefs.edit().putInt(KEY_START, n).apply();
+                        render(false);
+                        return true;
+                    } catch (NumberFormatException e) {
+                        showMessage("Pick a channel from 1 to " + count, ALERT);
+                        return false;
+                    }
+                })));
+        c.add(blank());
+        List<Channel> current;
+        synchronized (channels) {
+            current = new ArrayList<>(channels);
+        }
+        boolean anyRxOnly = false;
+        for (int i = 0; i < list.size(); i++) {
+            Repeater r = list.get(i);
+            int ch = start + i;
+            if (ch > count) {
+                c.add(text("Won't fit: " + (list.size() - i) + " more (group has " + count + " ch)", ALERT));
+                break;
+            }
+            String was = "";
+            for (Channel x : current) if (x.id == ch - 1) was = x.isEmpty() ? "empty" : x.name().isEmpty() ? Channel.mhz(x.rxHz) : x.name();
+            boolean rxo = rxOnlyFor(r);
+            anyRxOnly |= rxo;
+            c.add(new TermView.Row().add(String.format(Locale.US, "CH %02d ", ch), HOT)
+                    .add(pad(r.channelName(), 10) + " ", HrlTheme.sec(i), true)
+                    .add(r.freq(), SEC0, false).add(rxo ? " RX" : "", ALERT, true).noPress());
+            if (!was.isEmpty()) c.add(new TermView.Row().add("      was " + fit(was, W - 10), DIM, false).noPress());
+        }
+        if (anyRxOnly) {
+            c.add(blank());
+            para(c, "RX = GMRS repeater on a ham radio: written receive-only (transmit off). See HELP.", ALERT);
+        }
+        c.add(blank());
+        boolean ready = conn && encoderGood() && !list.isEmpty() && fits > 0;
+        c.add(button(ready ? "WRITE " + fits + " CHANNELS" : "Not ready to write", ready ? HOT : DIM, () -> push(list, start, fits)));
+        c.add(blank());
+        para(c, "Before writing, the radio is read again and backed up. Each channel is read back to check it. "
+                + "Restore puts it all back.", DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void push(List<Repeater> list, int start, int n) {
+        if (!readyToWrite()) return;
+        if (n <= 0 || list.isEmpty()) {
+            showMessage("Nothing to write", ALERT);
+            return;
+        }
+        final String power = prefs.getString(KEY_POWER, "H");
+        final boolean tsql = prefs.getBoolean(KEY_TSQL, false);
+        confirm("Write " + n + " repeaters into channels " + start + "-" + (start + n - 1) + "? Those channels are overwritten.",
+                () -> worker.execute(() -> {
+                    try {
+                        if (!readAll()) return;
+                        File before = lastBackup;
+                        for (int i = 0; i < n; i++) {
+                            Repeater r = list.get(i);
+                            int id = start - 1 + i;
+                            Channel base = null;
+                            synchronized (channels) {
+                                for (Channel x : channels) if (x.id == id) base = x.copy();
+                            }
+                            if (base == null) {
+                                showMessage("Channel " + (id + 1) + " wasn't read; stopped.", ALERT);
+                                return;
+                            }
+                            base.program(r, power, tsql, rxOnlyFor(r));
+                            setBusy("Writing CH " + (id + 1) + " " + r.channelName() + " (" + (i + 1) + "/" + n + ")...");
+                            if (!writeAndVerify(base.encode())) {
+                                showMessage("Stopped at channel " + (id + 1) + ". Earlier channels were written. Check the log.", ALERT);
+                                return;
+                            }
+                        }
+                        showMessage("Wrote " + n + " channels. Backup from before: " + (before != null ? backupWhen(before) : "?"), STN);
+                    } catch (InterruptedException ignored) {
+                    } finally {
+                        setBusy(null);
+                        refresh();
+                    }
+                }));
+    }
+
+    // ================================================================ lists
+
+    private void loadLists() {
+        listsLoading = true;
+        loader.execute(() -> {
+            try {
+                File f = new File(getFilesDir(), "hearham.json");
+                if (f.exists()) {
+                    try (InputStream in = new FileInputStream(f)) {
+                        Repeaters.loadHam(in, "downloaded " + new SimpleDateFormat("MMM d yyyy", Locale.US).format(new Date(f.lastModified())));
+                    }
+                } else {
+                    try (InputStream in = getAssets().open("hearham.json")) {
+                        Repeaters.loadHam(in, "built in");
+                    } catch (Exception e) {
+                        onLog("no built-in ham list");
+                    }
+                }
+                Repeaters.clearGmrs();
+                File gdir = new File(getFilesDir(), "gmrs");
+                File[] gf = gdir.listFiles((d, n) -> n.endsWith(".csv"));
+                if (gf != null && gf.length > 0) {
+                    for (File g : gf) {
+                        try (InputStream in = new FileInputStream(g)) {
+                            Repeaters.addGmrsCsv(in, g.getName().replace(".csv", ""));
+                        } catch (Exception e) {
+                            onLog("gmrs " + g.getName() + ": " + e);
+                        }
+                    }
+                } else {
+                    String[] names = getAssets().list("gmrs");
+                    if (names != null) for (String n : names) {
+                        if (!n.endsWith(".csv")) continue;
+                        try (InputStream in = getAssets().open("gmrs/" + n)) {
+                            Repeaters.addGmrsCsv(in, n.replace(".csv", ""));
+                        } catch (Exception e) {
+                            onLog("gmrs " + n + ": " + e);
+                        }
+                    }
+                }
+                onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
+                        + Repeaters.gmrs.size() + " GMRS (" + Repeaters.gmrsSkipped + " skipped)");
+            } catch (Exception e) {
+                onLog("list load error: " + e);
+            } finally {
+                listsLoading = false;
+                refresh();
+            }
+        });
+    }
+
+    private void downloadLists() {
+        if (listsLoading) {
+            showMessage("Lists are busy loading", HOT);
+            return;
+        }
+        listsLoading = true;
+        showMessage("Downloading from HearHam...", HOT);
+        refresh();
+        loader.execute(() -> {
+            String result;
+            try {
+                File tmp = new File(getFilesDir(), "hearham.json.tmp");
+                fetch(HAM_URL, tmp);
+                int before = Repeaters.ham.size();
+                try (InputStream in = new FileInputStream(tmp)) {
+                    Repeaters.loadHam(in, "check");
+                }
+                if (Repeaters.ham.size() < 100) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                    result = "Download looked wrong (" + Repeaters.ham.size() + " repeaters). Kept the old list.";
+                    onLog(result + " Fields: " + Repeaters.hamFields);
+                } else {
+                    File dst = new File(getFilesDir(), "hearham.json");
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.renameTo(dst);
+                    result = String.format(Locale.US, "Ham list: %,d repeaters (was %,d)", Repeaters.ham.size(), before);
+                }
+                File gdir = new File(getFilesDir(), "gmrs");
+                //noinspection ResultOfMethodCallIgnored
+                gdir.mkdirs();
+                int states = 0;
+                for (String st : GMRS_STATES) {
+                    File out = new File(gdir, st + ".csv");
+                    File t2 = new File(gdir, st + ".csv.tmp");
+                    try {
+                        fetch(String.format(Locale.US, GMRS_URL, st), t2);
+                        //noinspection ResultOfMethodCallIgnored
+                        t2.renameTo(out);
+                        states++;
+                    } catch (Exception e) {
+                        onLog("GMRS " + st + ": " + e.getMessage());
+                        //noinspection ResultOfMethodCallIgnored
+                        t2.delete();
+                    }
+                }
+                result += " · GMRS: " + states + " states";
+            } catch (Exception e) {
+                result = "Download failed: " + e.getMessage();
+                onLog(result);
+            }
+            listsLoading = false;
+            showMessage(result, result.startsWith("Download") ? ALERT : STN);
+            loadLists();
+        });
+    }
+
+    private static void fetch(String url, File out) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(60000);
+        c.setRequestProperty("User-Agent", "PocketRepeater (Hamer Radio Labs)");
+        c.setInstanceFollowRedirects(true);
+        int code = c.getResponseCode();
+        if (code != 200) throw new Exception("HTTP " + code);
+        try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(out)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private void buildData(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "REPEATER LISTS", "Offline data from HearHam.com");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        checkRow(c, "Ham list", String.format(Locale.US, "%,d", Repeaters.ham.size()), Repeaters.ham.isEmpty() ? ST_FAIL : ST_OK);
+        c.add(text("  source: " + Repeaters.hamSource + "  ·  skipped " + Repeaters.hamSkipped, DIM));
+        checkRow(c, "GMRS list", String.format(Locale.US, "%,d", Repeaters.gmrs.size()), Repeaters.gmrs.isEmpty() ? ST_INFO : ST_OK);
+        c.add(text("  " + fit("states: " + Repeaters.gmrsSource, W - 2), DIM));
+        c.add(blank());
+        c.add(button(listsLoading ? "Working..." : "Download fresh lists", HOT, () -> confirm(
+                "Download the latest repeater lists from HearHam?", this::downloadLists)));
+        c.add(blank());
+        c.add(text("FIELDS IN THE HAM LIST", SUB));
+        para(c, Repeaters.hamFields.isEmpty() ? "(none)" : String.join(" ", Repeaters.hamFields), DIM);
+        c.add(blank());
+        c.add(text("FIELDS IN THE GMRS LISTS", SUB));
+        para(c, Repeaters.gmrsFields.isEmpty() ? "(none)" : String.join(" ", Repeaters.gmrsFields), DIM);
+        c.add(blank());
+        c.add(text("FIRST FEW, AS READ", SUB));
+        List<Repeater> sample = new ArrayList<>();
+        synchronized (Repeaters.ham) {
+            for (int i = 0; i < Math.min(3, Repeaters.ham.size()); i++) sample.add(Repeaters.ham.get(i));
+        }
+        synchronized (Repeaters.gmrs) {
+            for (int i = 0; i < Math.min(2, Repeaters.gmrs.size()); i++) sample.add(Repeaters.gmrs.get(i));
+        }
+        for (Repeater r : sample) {
+            c.add(text(fit(r.call, 9) + " " + r.freq() + " " + r.offset() + " " + r.tone(), SEC0));
+            c.add(text("  " + fit(r.city + " " + String.format(Locale.US, "%.3f,%.3f", r.lat, r.lon) + " " + r.mode, W - 2), DIM));
+        }
+        c.add(blank());
+        para(c, "Repeater data: HearHam.com, free for use in apps. If a repeater looks wrong here, "
+                + "it's wrong on HearHam too: fix it there.", DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    // ================================================================ log
+
+    private void buildLog(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "LOG", "Radio traffic and errors");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        c.add(button("Copy log", HOT, () -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            synchronized (log) {
+                cm.setPrimaryClip(ClipData.newPlainText("PocketRepeater log", log.toString()));
+            }
+            showMessage("Log copied", HOT);
+        }));
+        c.add(button("Clear log", SEC0, () -> {
+            synchronized (log) {
+                log.setLength(0);
+            }
+            render(false);
+        }));
+        c.add(blank());
+        String[] lines;
+        synchronized (log) {
+            lines = log.toString().split("\n");
+        }
+        int from = Math.max(0, lines.length - 300);
+        for (int i = from; i < lines.length; i++) {
+            if (lines[i].isEmpty()) continue;
+            boolean bad = lines[i].contains("MISMATCH") || lines[i].contains("error") || lines[i].contains("fail");
+            for (String w : wrap(lines[i], W)) c.add(text(w, bad ? ALERT : lines[i].contains(" TX ") ? SUB : DIM));
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    interface TextResult {
+        /** Return false to keep the dialog open. */
+        boolean onSave(String value);
+    }
+
+    /** HRL-style text dialog (same look as PocketPacket's). */
+    private void textDialog(String title, String info, String initial, boolean multiline, TextResult result) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+        int p = dp(8);
+        box.setPadding(p, p, p, p);
+
+        TermView top = new TermView(this, regular, bold);
+        List<TermView.Row> tr = new ArrayList<>();
+        tr.add(new TermView.Row().add("╭─ " + title + " " + rep('─', Math.max(0, COLS - title.length() - 5)) + "╮", SEC0));
+        for (String w : wrap(info, COLS - 4)) {
+            tr.add(new TermView.Row().add("│ ", SEC0).add(pad(w, COLS - 4), SEC0, false).add(" │", SEC0));
+        }
+        tr.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", SEC0));
+        top.setTheme(theme, false);
+        top.setContent(tr, null);
+        box.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText edit = new EditText(this);
+        edit.setTypeface(bold);
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, multiline ? 15 : 20);
+        edit.setTextColor(theme.color(HOT));
+        edit.setHintTextColor(theme.color(DIM));
+        int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;   // no autocorrect on callsigns and grids
+        if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        edit.setInputType(type);
+        if (multiline) {
+            edit.setMinLines(6);
+            edit.setMaxLines(12);
+            edit.setGravity(android.view.Gravity.TOP);
+        } else {
+            edit.setSingleLine(true);
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.BLACK);
+        bg.setStroke(dp(2), theme.color(SEC0));
+        edit.setBackground(bg);
+        edit.setPadding(dp(12), dp(10), dp(12), dp(10));
+        edit.setText(initial);
+        edit.setSelection(edit.getText().length());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(4), dp(10), dp(4), dp(10));
+        box.addView(edit, lp);
+
+        TermView buttons = new TermView(this, regular, bold);
+        List<TermView.Row> br = new ArrayList<>();
+        TermView.Row save = new TermView.Row().add(" ► ", HOT).add("[ SAVE ]", HOT);
+        save.tap = c -> {
+            String v = edit.getText().toString();
+            if (!multiline) v = v.trim();
+            if (result.onSave(v)) d.dismiss();
+        };
+        TermView.Row clear = new TermView.Row().add(" ► ", HOT).add("[ CLEAR ]", SEC0);
+        clear.tap = c -> edit.setText("");
+        TermView.Row cancel = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
+        cancel.tap = c -> d.dismiss();
+        br.add(save);
+        br.add(clear);
+        br.add(cancel);
+        buttons.setTheme(theme, false);
+        buttons.setContent(br, null);
+        box.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setContentView(box);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        d.show();
+        edit.requestFocus();
+    }
+
+    private void confirm(String q, Runnable yes) {
+        new AlertDialog.Builder(this).setMessage(q)
+                .setPositiveButton("Yes", (dlg, w) -> yes.run())
+                .setNegativeButton("No", null).show();
+    }
+
+    // ---------------------------------------------------------------- help pages
+
+    private static String[] helpPage(String id) {
+        switch (id) {
+            case "gmrs":
+                return new String[]{
+                        "# GMRS ON A UV-PRO",
+                        "PocketRepeater can search HearHam's GMRS repeater lists (California, Oregon, Washington and Idaho for now).",
+                        "",
+                        "! The UV-Pro is an amateur radio. It isn't certified for GMRS, so transmitting on GMRS with it isn't legal.",
+                        "",
+                        "- On a ham-only radio, GMRS repeaters are written RECEIVE ONLY (transmit turned off), so you can listen.",
+                        "- On a GMRS radio (GMRS-Pro, GMRS-50PRO) they're written normally. You still need a GMRS license.",
+                        "- The radio reports which kind it is when it connects.",
+                };
+            case "about":
+                return new String[]{
+                        "# ABOUT",
+                        "PocketRepeater · Hamer Radio Labs, from Bub's Garage.",
+                        "",
+                        "- Bluetooth protocol documented by Kyle Husmann's benlink project (Apache-2.0).",
+                        "- Repeater data from HearHam.com, which offers its list free for apps. Fix listings at the source.",
+                        "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
+                        "",
+                        "! Use at your own risk. Keep a backup: the app makes one every time it reads the radio.",
+                };
+            default:
+                return new String[]{
+                        "# HOW IT WORKS",
+                        "1. CONNECT: RADIO > Connect radio. Close the BTECH app first. The app reads every channel in the radio's current group and saves a backup.",
+                        "2. LOCATION: FIND > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
+                        "3. SEARCH: pick HAM or GMRS, the bands and a radius, then Search. Nearest first, with distance and direction.",
+                        "4. MARK: tap repeaters to mark them [x]. Marks are kept until you unmark them.",
+                        "5. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
+                        "",
+                        "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
+                        "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
+                        "- To change channel groups, switch the group on the radio, then Read radio.",
+                        "- The repeater lists are stored in the phone. Download fresh ones now and then.",
+                };
+        }
+    }
+
+    private void buildHelp(List<TermView.Row> rows, List<TermView.Img> imgs, String id) {
+        String[] page = helpPage(id);
+        pageHeader(rows, imgs, page[0].substring(2), "PocketRepeater help");
+        frame(rows, helpRows(Arrays.copyOfRange(page, 1, page.length)));
+    }
+
+    private List<TermView.Row> helpRows(String[] lines) {
+        List<TermView.Row> out = new ArrayList<>();
+        out.add(new TermView.Row());
+        for (String l : lines) {
+            if (l.isEmpty()) {
+                out.add(new TermView.Row());
+            } else if (l.startsWith("# ")) {
+                String t = " " + l.substring(2) + " ";
+                out.add(new TermView.Row().add(spaces(Math.max(0, (W - t.length()) / 2)), SEC0)
+                        .add(t, HOT, true, true));
+                out.add(new TermView.Row());
+            } else if (l.startsWith("- ")) {
+                addWrapped(out, l.substring(2), "· ", HOT, SEC0, false);
+            } else if (l.startsWith("> ")) {
+                addWrapped(out, l.substring(2), "► ", HOT, HOT, true);
+            } else if (l.startsWith("! ")) {
+                addWrapped(out, l.substring(2), "! ", ALERT, ALERT, true);
+            } else if (l.length() > 2 && Character.isDigit(l.charAt(0)) && l.indexOf(". ") > 0
+                    && l.indexOf(". ") <= 2) {
+                int dot = l.indexOf(". ");
+                addWrapped(out, l.substring(dot + 2), l.substring(0, dot + 1) + " ", HOT, SEC0, false);
+            } else {
+                for (String w : wrap(l, W)) out.add(new TermView.Row().add(w, SEC0, false));
+            }
+        }
+        out.add(new TermView.Row());
+        for (TermView.Row r : out) if (r.tap == null) r.noPress();
+        return out;
+    }
+
+    private void addWrapped(List<TermView.Row> out, String text, String prefix, int prefixTok, int textTok,
+                            boolean bold) {
+        List<String> lines = wrap(text, W - prefix.length());
+        for (int i = 0; i < lines.size(); i++) {
+            TermView.Row r = new TermView.Row();
+            if (i == 0) r.add(prefix, prefixTok, true);
+            else r.add(spaces(prefix.length()), prefixTok);
+            r.add(lines.get(i), textTok, bold);
+            out.add(r);
+        }
+    }
+
+    // ---------------------------------------------------------------- theme picker
+
+    private void buildThemes(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "COLOR THEME", "Pick a look. Default: dark orange");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row());
+        for (final HrlTheme t : HrlTheme.ALL) {
+            boolean cur = t.name.equals(theme.name);
+            TermView.Row r = new TermView.Row().add(cur ? "[x] " : "[ ] ", cur ? HOT : SEC0)
+                    .addRgb("█", t.color(LOGO0)).addRgb("█", t.color(LOGO2)).addRgb("█", t.color(LOGO4))
+                    .add(" " + t.name.toUpperCase(Locale.US), cur ? HOT : SEC0, cur);
+            r.tap = col -> setTheme(t);
+            r.pressTok = SEC0;
+            c.add(r);
+            TermView.Row n = new TermView.Row().add("        " + t.note, SUB, false);
+            n.tap = col -> setTheme(t);
+            n.pressTok = SEC0;
+            c.add(n);
+        }
+        c.add(new TermView.Row());
+        frame(rows, c);
+    }
+
+    private void setTheme(HrlTheme t) {
+        theme = t;
+        prefs.edit().putString(KEY_THEME, t.name).apply();
+        render(false);
+        showMessage("Theme: " + t.name, HOT);
+    }
+
+    private void toggleCrt() {
+        crt = !crt;
+        prefs.edit().putBoolean(KEY_CRT, crt).apply();
+        render(false);
+    }
+
+    // ================================================================ boot: splash + BIOS check
+
+    private void startBoot() {
+        booting = true;
+        bootPhase = 0;
+        List<TermView.Row> rows = new ArrayList<>();
+        for (int i = 0; i < 24; i++) rows.add(skipRow());
+        List<TermView.Img> imgs = new ArrayList<>();
+        splashImg = new TermView.Img(Logos.logo(theme), 1, 5, COLS - 2, 13);
+        splashImg.reveal = 0f;
+        imgs.add(splashImg);
+        body.setTheme(theme, crt);
+        body.setContent(rows, imgs);
+        renderFooter();
+        typed = 0;
+        handler.postDelayed(bootTick, 70);
+    }
+
+    /** BIOS lines are built when the logo finishes, so the repeater list has had time to load. */
+    private void buildBios() {
+        biosText.clear();
+        biosTag.clear();
+        biosTagTok.clear();
+        addBios("  POCKETREPEATER  BIOS v" + versionName() + "  (c) Bub's Garage", null, 0);
+        addBios("", null, 0);
+        BluetoothAdapter a = adapter();
+        boolean btOn = a != null && a.isEnabled();
+        bios("Bluetooth", a == null ? "none" : btOn ? "on" : "off", btOn ? ST_OK : ST_FAIL);
+        if (Build.VERSION.SDK_INT >= 31) {
+            boolean near = granted(Manifest.permission.BLUETOOTH_CONNECT);
+            bios("Nearby devices", near ? "allowed" : "ask on connect", near ? ST_OK : ST_INFO);
+        }
+        boolean loc = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION);
+        bios("Location", loc ? "allowed" : "ask for GPS", loc ? ST_OK : ST_INFO);
+        bios("Ham repeaters", listsLoading ? "loading" : String.format(Locale.US, "%,d", Repeaters.ham.size()),
+                listsLoading ? ST_INFO : Repeaters.ham.isEmpty() ? ST_FAIL : ST_OK);
+        bios("GMRS repeaters", listsLoading ? "loading" : String.format(Locale.US, "%,d", Repeaters.gmrs.size()),
+                listsLoading ? ST_INFO : Repeaters.gmrs.isEmpty() ? ST_INFO : ST_OK);
+        bios("Search location", hasLoc() ? Geo.grid(locLat(), locLon()) : "not set", hasLoc() ? ST_OK : ST_INFO);
+        bios("Backups", String.valueOf(Backup.list(this).length), ST_INFO);
+        addBios("", null, 0);
+        addBios("  Loading PocketRepeater...", null, 0);
+    }
+
+    private void bios(String label, String value, int st) {
+        addBios("  " + dots(label, 17) + " " + pad(fit(value, 16), 16), tagText(st), tagTok(st));
+    }
+
+    private void addBios(String text, String tag, int tok) {
+        biosText.add(text);
+        biosTag.add(tag);
+        biosTagTok.add(tok);
+    }
+
+    private TermView.Row skipRow() {
+        TermView.Row r = new TermView.Row();
+        r.tap = col -> finishBoot();
+        r.noPress();
+        return r;
+    }
+
+    private final Runnable bootTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!booting) return;
+            switch (bootPhase) {
+                case 0: // logo wipes in, one row at a time
+                    splashImg.reveal = Math.min(1f, splashImg.reveal + 1f / 13f);
+                    body.invalidate();
+                    if (splashImg.reveal < 1f) {
+                        handler.postDelayed(this, 70);
+                    } else {
+                        bootPhase = 1;
+                        handler.postDelayed(this, 1000);
+                    }
+                    break;
+                case 1: // BIOS text types in
+                    if (typed == 0) buildBios();
+                    typed += 8;
+                    int total = 0;
+                    for (String t : biosText) total += t.length();
+                    drawBios();
+                    if (typed < total + 8) {
+                        handler.postDelayed(this, 25);
+                    } else {
+                        bootPhase = 2;
+                        handler.postDelayed(this, 900);
+                    }
+                    break;
+                default:
+                    finishBoot();
+                    break;
+            }
+        }
+    };
+
+    private void drawBios() {
+        List<TermView.Row> rows = new ArrayList<>();
+        rows.add(skipRow());
+        int left = typed;
+        for (int i = 0; i < biosText.size(); i++) {
+            String t = biosText.get(i);
+            TermView.Row r = skipRow();
+            if (left <= 0) {
+                rows.add(r);
+                continue;
+            }
+            int n = Math.min(t.length(), left);
+            r.add(t.substring(0, n), SEC0);
+            left -= t.length();
+            if (left >= 0 && biosTag.get(i) != null) r.add(biosTag.get(i), biosTagTok.get(i));
+            rows.add(r);
+        }
+        while (rows.size() < 24) rows.add(skipRow());
+        body.setContent(rows, null);
+    }
+
+    private void finishBoot() {
+        if (!booting) return;
+        booting = false;
+        handler.removeCallbacks(bootTick);
+        screen = "main";
+        stack.clear();
+        render(true);
+    }
+
+    // ================================================================ permissions + results
+
+    private boolean granted(String perm) {
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        boolean all = results.length > 0;
+        for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) all = false;
+        if (requestCode == REQ_BT) {
+            if (all) findRadio();
+            else showMessage("Bluetooth permission is needed to talk to the radio", ALERT);
+        } else if (requestCode == REQ_LOC) {
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) useGps();
+            else showMessage("Location not allowed. Enter a grid square instead.", ALERT);
+        }
+        render(false);
     }
 
     @Override
@@ -639,15 +2127,142 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         if (req != REQ_EXPORT || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        try (FileInputStream in = new FileInputStream(lastBackup);
+        File lb = lastBackup;
+        try (FileInputStream in = new FileInputStream(lb);
              OutputStream out = getContentResolver().openOutputStream(uri)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            setStatus("Backup exported.", HrlTheme.STN);
+            showMessage("Backup exported", STN);
         } catch (Exception e) {
-            setStatus("Export failed: " + e.getMessage(), HrlTheme.ALERT);
+            showMessage("Export failed: " + e.getMessage(), ALERT);
         }
     }
 
+    // ================================================================ helpers
+
+    private String versionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "?" : v;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "?";
+        }
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private static String utcClock() {
+        SimpleDateFormat f = new SimpleDateFormat("'UTC' HH:mm:ss  EEE MMM dd", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date()).toUpperCase(Locale.US);
+    }
+
+    private static String localClock() {
+        return new SimpleDateFormat("h:mm a z", Locale.US).format(new Date());
+    }
+
+    private static String spaces(int n) {
+        return rep(' ', n);
+    }
+
+    private static String rep(char c, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) sb.append(c);
+        return sb.toString();
+    }
+
+    private static String fit(String s, int n) {
+        if (s == null) return "";
+        return s.length() <= n ? s : s.substring(0, Math.max(0, n));
+    }
+
+    private static String pad(String s, int n) {
+        StringBuilder sb = new StringBuilder(fit(s, n));
+        while (sb.length() < n) sb.append(' ');
+        return sb.toString();
+    }
+
+    private static TermView.Row indent(int n) {
+        return new TermView.Row().add(spaces(n), SEC0);
+    }
+
+    private static TermView.Row center(String text, int tok, boolean bold) {
+        String t = fit(text, COLS);
+        return new TermView.Row().add(spaces(Math.max(0, (COLS - t.length()) / 2)), tok).add(t, tok, bold);
+    }
+
+    private static TermView.Row label(String name) {
+        return new TermView.Row().add(pad(name, 10), SEC0);
+    }
+
+    /** Rounded STATUS-style panel without a section letter. */
+    private static void panel(List<TermView.Row> rows, String title, int sec, List<TermView.Row> content) {
+        rows.add(new TermView.Row().add("╭─ " + title + " " + rep('─', COLS - title.length() - 5) + "╮", sec));
+        for (TermView.Row c : content) {
+            TermView.Row r = new TermView.Row().add("│ ", sec);
+            r.spans.addAll(c.spans);
+            r.add(spaces(Math.max(0, COLS - 3 - c.length())), sec).add("│", sec);
+            r.noPress();
+            rows.add(r);
+        }
+        rows.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", sec));
+    }
+
+    /** Rounded menu section: ╭─ [R] RADIO ───╮ with item rows. */
+    private static void section(List<TermView.Row> rows, int sec, char letter, String title,
+                                List<TermView.Row> items) {
+        String head = "╭─ [" + letter + "] " + title + " ";
+        rows.add(new TermView.Row().add("╭─ [", sec).add(String.valueOf(letter), HOT)
+                .add("] " + title + " " + rep('─', COLS - head.length() - 1) + "╮", sec));
+        rows.addAll(items);
+        rows.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", sec));
+    }
+
+    /** "│   [n] Name ........ TAG │" — tag right-aligned, whole row inverse while pressed. */
+    private static TermView.Row item(int sec, int n, String name, int nameTok, String tag, int tagTok,
+                                     TermView.Tap tap) {
+        int inner = COLS - 2;
+        String right = (tag == null || tag.isEmpty()) ? " " : " " + tag + " ";
+        String nm = "] " + name;
+        int used = 4 + 1 + nm.length() + right.length();
+        TermView.Row r = new TermView.Row().add("│", sec)
+                .add("   [", nameTok, false)
+                .add(n < 10 ? String.valueOf(n) : String.valueOf((char) ('A' + n - 10)), HOT)
+                .add(nm + spaces(Math.max(0, inner - used)), nameTok, false)
+                .add(right, tagTok)
+                .add("│", sec);
+        r.tap = tap;
+        r.pressFrom = 1;
+        r.pressTo = COLS - 1;
+        r.pressTok = sec;
+        return r;
+    }
+
+    static List<String> wrap(String text, int width) {
+        List<String> out = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.split(" ")) {
+            if (word.isEmpty()) continue;
+            while (word.length() > width) {           // hard-break very long words
+                if (line.length() > 0) {
+                    out.add(line.toString());
+                    line.setLength(0);
+                }
+                out.add(word.substring(0, width));
+                word = word.substring(width);
+            }
+            if (line.length() == 0) line.append(word);
+            else if (line.length() + 1 + word.length() <= width) line.append(' ').append(word);
+            else {
+                out.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            }
+        }
+        if (line.length() > 0 || out.isEmpty()) out.add(line.toString());
+        return out;
+    }
 }

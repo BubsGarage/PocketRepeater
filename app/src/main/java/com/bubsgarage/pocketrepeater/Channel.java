@@ -85,6 +85,40 @@ final class Channel {
         return w.toBytes();
     }
 
+    Channel copy() {
+        byte[] b = raw != null ? raw : encode();
+        Channel c = decode(b, 0, b.length);
+        return c;
+    }
+
+    /**
+     * Turns this channel slot into a repeater channel. Keeps the slot's id, padding and DMR fields
+     * so the record stays the size and shape the radio expects.
+     *
+     * @param power   "H", "M" or "L"
+     * @param tsql    also use the tone on receive (tone squelch)
+     * @param rxOnly  disable transmit (e.g. GMRS on a ham-only radio)
+     */
+    void program(Repeater r, String power, boolean tsql, boolean rxOnly) {
+        rxMod = 0;
+        txMod = 0;
+        rxHz = r.outHz;
+        txHz = r.txHz();
+        txSub = r.txTone;
+        rxSub = tsql ? (r.rxTone != 0 ? r.rxTone : r.txTone) : 0;
+        wide = true;
+        maxPower = "H".equals(power);
+        medPower = "M".equals(power);
+        scan = true;
+        talkAround = false;
+        txDisable = rxOnly;
+        mute = false;
+        fixedFreq = false;
+        fixedBandwidth = false;
+        fixedTxPower = false;
+        setName(r.channelName());
+    }
+
     String name() {
         int n = 0;
         while (n < nameBytes.length && nameBytes[n] != 0) n++;

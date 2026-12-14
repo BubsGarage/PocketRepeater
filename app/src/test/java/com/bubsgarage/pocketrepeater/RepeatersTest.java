@@ -1,0 +1,188 @@
+package com.bubsgarage.pocketrepeater;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+
+import org.junit.Test;
+
+public class RepeatersTest {
+
+    private static ByteArrayInputStream in(String s) {
+        return new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // A HearHam-style record (frequency and offset in Hz) and a few other shapes the parser must cope with.
+    private static final String HAM_JSON = "[" +
+            "{\"id\":1,\"callsign\":\"w6ntc\",\"latitude\":33.13,\"longitude\":-117.08,\"city\":\"Escondido\",\"frequency\":146730000,\"offset\":-600000,\"encode\":\"107.2\",\"decode\":\"\",\"mode\":\"FM\",\"operational\":1}," +
+            "{\"id\":2,\"callsign\":\"K6JCC\",\"latitude\":\"33.20\",\"longitude\":\"-117.24\",\"city\":\"Vista\",\"frequency\":\"447.180\",\"offset\":\"-5\",\"encode\":\"D023\",\"mode\":\"FM\"}," +
+            "{\"id\":3,\"callsign\":\"N6DMR\",\"latitude\":33.0,\"longitude\":-117.1,\"city\":\"San Diego\",\"frequency\":445000000,\"offset\":5000000,\"mode\":\"DMR\"}," +
+            "{\"id\":4,\"callsign\":\"KB6NO\",\"latitude\":32.7,\"longitude\":-117.1,\"city\":\"San Diego\",\"frequency\":147150000,\"encode\":\"\",\"mode\":\"FM\"}," +
+            "{\"id\":5,\"callsign\":\"OFF1\",\"latitude\":33.1,\"longitude\":-117.1,\"city\":\"Nowhere\",\"frequency\":146940000,\"offset\":-600000,\"operational\":0}," +
+            "{\"id\":6,\"callsign\":\"NOLOC\",\"frequency\":146940000}," +
+            "{\"id\":7,\"callsign\":\"W6GMR\",\"latitude\":33.15,\"longitude\":-117.15,\"city\":\"San Marcos\",\"frequency\":462650000,\"offset\":5000000,\"encode\":\"141.3\",\"mode\":\"FM\"}" +
+            "]";
+
+    private static final String GMRS_CSV = "Callsign,City,Latitude,Longitude,Output,Input,Tone\n" +
+            "WRXX123,\"Oceanside, CA\",33.2,-117.35,462.725,467.725,100.0\n" +
+            "WRYY456,Carlsbad,33.16,-117.33,462.550,,D243\n";
+
+    @Test
+    public void parsesHamJson() throws Exception {
+        Repeaters.loadHam(in(HAM_JSON), "test");
+        assertEquals(5, Repeaters.ham.size());     // OFF1 (not operational) and NOLOC skipped
+        assertEquals(2, Repeaters.hamSkipped);
+        Repeater a = Repeaters.ham.get(0);
+        assertEquals("W6NTC", a.call);
+        assertEquals(146_730_000L, a.outHz);
+        assertEquals(-600_000L, a.offHz);
+        assertEquals(10720, a.txTone);
+        assertEquals("2M", a.band());
+        assertTrue(a.fm);
+        Repeater b = Repeaters.ham.get(1);
+        assertEquals(447_180_000L, b.outHz);
+        assertEquals(-5_000_000L, b.offHz);
+        assertEquals(23, b.txTone);
+        assertEquals("D023", b.tone());
+        assertFalse(Repeaters.ham.get(2).fm);   // DMR
+        Repeater d = Repeaters.ham.get(3);
+        assertEquals(600_000L, d.offHz);        // no offset given: standard +600 for 147.15
+        assertEquals(0, d.txTone);
+    }
+
+    @Test
+    public void objectWrappedJson() throws Exception {
+        Repeaters.loadHam(in("{\"count\":1,\"repeaters\":[{\"call\":\"AA1A\",\"lat\":1,\"lon\":2,\"output\":\"145.230 MHz\",\"shift\":\"-0.6\",\"pl\":\"PL 88.5\"}]}"), "t");
+        assertEquals(1, Repeaters.ham.size());
+        Repeater r = Repeaters.ham.get(0);
+        assertEquals(145_230_000L, r.outHz);
+        assertEquals(-600_000L, r.offHz);
+        assertEquals(8850, r.txTone);
+    }
+
+    @Test
+    public void parsesGmrsCsv() throws Exception {
+        Repeaters.clearGmrs();
+        Repeaters.addGmrsCsv(in(GMRS_CSV), "california");
+        assertEquals(2, Repeaters.gmrs.size());
+        Repeater a = Repeaters.gmrs.get(0);
+        assertEquals("WRXX123", a.call);
+        assertEquals("Oceanside, CA", a.city);
+        assertEquals(462_725_000L, a.outHz);
+        assertEquals(5_000_000L, a.offHz);
+        assertEquals(10000, a.txTone);
+        assertEquals("GMRS", a.band());
+        Repeater b = Repeaters.gmrs.get(1);
+        assertEquals(5_000_000L, b.offHz);       // no input given: GMRS +5
+        assertEquals(243, b.txTone);
+    }
+
+    @Test
+    public void searchFiltersAndSorts() throws Exception {
+        Repeaters.loadHam(in(HAM_JSON), "test");
+        Repeaters.clearGmrs();
+        Repeaters.addGmrsCsv(in(GMRS_CSV), "california");
+        double lat = 33.1434, lon = -117.1661;   // San Marcos
+        List<Repeater> two = Repeaters.search(false, new HashSet<>(Arrays.asList("2M")), true, lat, lon, 100, 50);
+        assertEquals(2, two.size());
+        assertEquals("W6NTC", two.get(0).call);   // nearest first
+        assertTrue(two.get(0).km < two.get(1).km);
+
+        List<Repeater> fmOnly = Repeaters.search(false, new HashSet<>(Arrays.asList("2M", "70CM")), true, lat, lon, 100, 50);
+        for (Repeater r : fmOnly) assertTrue(r.fm);
+        List<Repeater> all = Repeaters.search(false, new HashSet<>(Arrays.asList("2M", "70CM")), false, lat, lon, 100, 50);
+        assertEquals(fmOnly.size() + 1, all.size()); // + the DMR one
+
+        List<Repeater> g = Repeaters.search(true, new HashSet<>(), true, lat, lon, 100, 50);
+        assertEquals(3, g.size());               // 2 from the CSV + the GMRS-band one in the ham list
+        for (Repeater r : g) assertEquals("GMRS", r.band());
+
+        List<Repeater> near = Repeaters.search(false, new HashSet<>(Arrays.asList("2M")), true, lat, lon, 10, 50);
+        assertEquals(1, near.size());
+    }
+
+    @Test
+    public void cityCenter() throws Exception {
+        Repeaters.loadHam(in(HAM_JSON), "test");
+        double[] c = Repeaters.cityCenter("san diego");
+        assertNotNull(c);
+        assertEquals(2, (int) c[2]);
+        assertNull(Repeaters.cityCenter("Atlantis"));
+    }
+
+    @Test
+    public void tonesAndOffsets() {
+        assertEquals(10720, Repeaters.toneCode("107.2"));
+        assertEquals(10720, Repeaters.toneCode("10720"));
+        assertEquals(6700, Repeaters.toneCode("67"));
+        assertEquals(23, Repeaters.toneCode("D023N"));
+        assertEquals(754, Repeaters.toneCode("DCS 754"));
+        assertEquals(0, Repeaters.toneCode("CSQ"));
+        assertEquals(0, Repeaters.toneCode("0.0"));
+        assertEquals(-600_000L, Repeaters.offsetHz("-0.600"));
+        assertEquals(-600_000L, Repeaters.offsetHz("-600"));
+        assertEquals(5_000_000L, Repeaters.offsetHz("5000000"));
+        assertEquals(0L, Repeaters.offsetHz("simplex"));
+        assertEquals(146_730_000L, Repeaters.freqHz("146.73"));
+        assertEquals(146_730_000L, Repeaters.freqHz("146730"));
+        assertTrue(Repeaters.isFm("FM/Fusion"));
+        assertFalse(Repeaters.isFm("C4FM"));
+        assertFalse(Repeaters.isFm("D-STAR"));
+        assertTrue(Repeaters.isFm(""));
+    }
+
+    @Test
+    public void geo() {
+        // San Marcos CA is in DM13
+        assertEquals("DM13", Geo.grid(33.1434, -117.1661).substring(0, 4));
+        double[] ll = Geo.gridToLatLon("DM13jc");
+        assertNotNull(ll);
+        assertEquals("DM13jc", Geo.grid(ll[0], ll[1]));
+        assertNull(Geo.gridToLatLon("ZZ99"));
+        assertEquals(1.0, Geo.km(0, 0, 0, 0.0089932) , 0.01);
+        assertEquals("E", Geo.compass(Geo.bearing(33, -117, 33, -116)));
+        assertEquals("N", Geo.compass(Geo.bearing(33, -117, 34, -117)));
+        assertNotNull(Geo.parseLatLon("33.14, -117.16"));
+        assertNull(Geo.parseLatLon("hello"));
+    }
+
+    @Test
+    public void programChannel() throws Exception {
+        Repeaters.loadHam(in(HAM_JSON), "test");
+        Repeater r = Repeaters.ham.get(0);
+        // start from an existing (empty) slot 4, as read from the radio
+        Bits.Writer w = new Bits.Writer();
+        w.write(4, 8).write(0, 200 - 8);
+        byte[] empty = w.toBytes();
+        Channel c = Channel.decode(empty, 0, empty.length).copy();
+        c.program(r, "M", false, false);
+        byte[] out = c.encode();
+        assertEquals(25, out.length);
+        Channel back = Channel.decode(out, 0, out.length);
+        assertEquals(4, back.id);
+        assertEquals(146_730_000L, back.rxHz);
+        assertEquals(146_130_000L, back.txHz);
+        assertEquals(10720, back.txSub);
+        assertEquals(0, back.rxSub);
+        assertTrue(back.medPower);
+        assertFalse(back.maxPower);
+        assertTrue(back.wide);
+        assertEquals("W6NTC", back.name());
+        assertArrayEquals(out, back.encode());
+
+        c.program(r, "H", true, true);
+        Channel t = Channel.decode(c.encode(), 0, 25);
+        assertEquals(10720, t.rxSub);           // tone squelch
+        assertTrue(t.txDisable);                 // receive only
+        assertEquals("RX only", t.offset());
+    }
+}

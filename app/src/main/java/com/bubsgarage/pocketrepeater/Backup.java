@@ -64,6 +64,33 @@ final class Backup {
         return f;
     }
 
+    /** A saved backup read back in: the group it came from and each channel's exact bytes. */
+    static final class Saved {
+        int group = -1;          // 1-based, -1 if unknown
+        String created = "";
+        String radio = "";
+        final List<byte[]> raws = new java.util.ArrayList<>();
+    }
+
+    static Saved load(File f) throws IOException, JSONException {
+        byte[] b = new byte[(int) f.length()];
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            int off = 0, n;
+            while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+        }
+        JSONObject root = new JSONObject(new String(b, StandardCharsets.UTF_8));
+        Saved s = new Saved();
+        s.created = root.optString("created", "");
+        JSONObject radio = root.optJSONObject("radio");
+        if (radio != null) {
+            s.group = radio.optInt("current_group", -1);
+            s.radio = radio.optString("name", "");
+        }
+        JSONArray arr = root.getJSONArray("channels");
+        for (int i = 0; i < arr.length(); i++) s.raws.add(Bits.fromHex(arr.getJSONObject(i).getString("raw")));
+        return s;
+    }
+
     static File[] list(Context ctx) {
         File[] files = dir(ctx).listFiles((d, n) -> n.endsWith(".json"));
         if (files == null) return new File[0];
