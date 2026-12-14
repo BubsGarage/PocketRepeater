@@ -1,3 +1,7 @@
+## PocketRepeater 0.5.6
+
+- Push: "Start at channel" opens the whole group so you can see what's where, then tap the first channel to fill (or "First empty channel")
+
 ## PocketRepeater 0.5.5
 
 - New channels set the same flag bit the UV-Pro sets on every channel it saves (flags d4, not d0), so writes match the radio byte for byte

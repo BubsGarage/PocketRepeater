@@ -358,6 +358,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "results": buildResults(rows, imgs); break;
             case "marked": buildMarked(rows, imgs); break;
             case "push": buildPush(rows, imgs); break;
+            case "pickstart": buildPickStart(rows, imgs); break;
             case "data": buildData(rows, imgs); break;
             case "log": buildLog(rows, imgs); break;
             case "themes": buildThemes(rows, imgs); break;
@@ -2135,20 +2136,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
         c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
         para(c, "Tap a channel below to rename it before writing.", DIM);
-        c.add(button("Start at channel " + start, HOT, () -> textDialog("START CHANNEL",
-                "First channel to fill (1-" + count + "). Marked repeaters go in order, nearest first.",
-                String.valueOf(start), false, v -> {
-                    try {
-                        int n = Integer.parseInt(v.trim());
-                        if (n < 1 || n > count) throw new NumberFormatException();
-                        prefs.edit().putInt(KEY_START, n).apply();
-                        render(false);
-                        return true;
-                    } catch (NumberFormatException e) {
-                        showMessage("Pick a channel from 1 to " + count, ALERT);
-                        return false;
-                    }
-                })));
+        c.add(button("Start at channel " + start + " (view group)", HOT, () -> {
+            if (channels.isEmpty()) showMessage("Read the radio first", ALERT);
+            else go("pickstart");
+        }));
         c.add(blank());
         List<Channel> current;
         synchronized (channels) {
@@ -2195,6 +2186,71 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 + "Restore puts it all back. Once written, repeaters are unmarked so the next search starts fresh.", DIM);
         c.add(blank());
         frame(rows, c);
+    }
+
+    /**
+     * The whole group, so you can see what's where before picking the first channel to fill.
+     * The channels the marked repeaters would take are highlighted (» = empty, ! = gets replaced).
+     */
+    private void buildPickStart(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        int g = curGroup();
+        int n = markedRepeaters().size();
+        int start = startChannel();
+        pageHeader(rows, imgs, "PICK START CHANNEL", (g >= 0 ? groupLabel(g) : "This group") + " · " + n + " to place");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        List<Channel> list = channelsById();
+        int firstEmpty = -1, emptyCount = 0;
+        for (Channel ch : list) if (ch.isEmpty()) {
+            if (firstEmpty < 0) firstEmpty = ch.id;
+            emptyCount++;
+        }
+        para(c, "Tap the channel where the first marked repeater goes. The rest follow in order. "
+                + "» = goes into an empty channel, ! = replaces what's there.", DIM);
+        c.add(blank());
+        if (firstEmpty >= 0) {
+            final int fe = firstEmpty;
+            c.add(button("First empty channel: CH " + (fe + 1) + " (" + emptyCount + " empty)", HOT, () -> setStart(fe + 1)));
+            c.add(blank());
+        }
+        c.add(new TermView.Row().add("   CH NAME       RX MHZ   OFFSET", DIM).noPress());
+        c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
+        int replaced = 0;
+        for (Channel ch : list) {
+            int num = ch.id + 1;
+            boolean inRange = n > 0 && num >= start && num < start + n;
+            if (inRange && !ch.isEmpty()) replaced++;
+            String mark = !inRange ? "   " : ch.isEmpty() ? " » " : " ! ";
+            TermView.Row r = new TermView.Row().add(mark, ch.isEmpty() ? STN : ALERT, true)
+                    .add(String.format(Locale.US, "%02d ", num), inRange ? HOT : SEC0, inRange);
+            if (ch.isEmpty()) {
+                r.add("(empty)", inRange ? STN : DIM, false);
+            } else {
+                String off = ch.txDisable ? "RXONLY" : ch.offset().equals("simplex") ? "simplx" : ch.offset();
+                r.add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10) + " ", inRange ? ALERT : HrlTheme.sec(ch.id), true)
+                        .add(String.format(Locale.US, "%-8s %s", fit(Channel.mhz(ch.rxHz), 8), fit(off, 6)), SEC0, false);
+            }
+            r.tap = col -> setStart(num);
+            r.pressTok = SEC0;
+            c.add(r);
+        }
+        c.add(blank());
+        if (n > 0) {
+            int fits = Math.max(0, Math.min(n, list.size() - start + 1));
+            String sum = "Starting at CH " + start + ": " + fits + " of " + n + " fit"
+                    + (replaced > 0 ? ", " + replaced + " channel" + (replaced == 1 ? "" : "s") + " replaced" : ", all into empty channels") + ".";
+            para(c, sum, replaced > 0 ? ALERT : STN);
+            c.add(blank());
+        }
+        c.add(button("Use CH " + start + " and go back", HOT, this::onBackPressed));
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void setStart(int ch) {
+        prefs.edit().putInt(KEY_START, ch).apply();
+        render(false);
+        showMessage("Start at CH " + ch + ". Tap another channel to change it, or BACK when done.", HOT);
     }
 
     private void pickPushGroup() {
