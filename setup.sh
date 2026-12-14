@@ -34,5 +34,5 @@ else
   echo "fonts not found; app will use the system monospace font"
 fi
 
-[ -d .git ] || { git init -q && git add -A && git commit -qm "PocketRepeater 0.1.0: connect, read, back up" && echo "git repo started"; }
+[ -d .git ] || { git init -q && git add -A && git commit -qm "PocketRepeater 0.1.1: connect, read, back up" && echo "git repo started"; }
 echo "Setup done. Build with: ./gradlew assembleDebug"

@@ -1,8 +1,10 @@
+<img src="icon-512.png" width="96" alt="PocketRepeater icon">
+
 # PocketRepeater
 
 **Hamer Radio Labs** · Program repeaters into a BTECH UV-Pro over Bluetooth, from an Android phone, fully offline.
 
-> Status: **0.1.0 test build.** Connects, reads every channel, and saves a backup. Nothing is written to the radio yet.
+> Status: **0.1.1 test build.** Connects, reads every channel, and saves a backup. Nothing is written to the radio yet.
 
 ## What 0.1.0 does
 
@@ -13,7 +15,7 @@
 - Exports the backup anywhere with the Android file picker
 - Encoder self-check: re-encodes every channel it reads and compares it byte-for-byte with the radio's copy, so writing can be trusted before it's turned on
 - Probe (read only): finds out how many channel IDs the radio answers to
-- All 14 HRL themes
+- All 14 HRL themes, picked from the same theme list as the other HRL apps
 
 ## Radios
 

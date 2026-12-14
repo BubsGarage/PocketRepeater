@@ -3,6 +3,7 @@ package com.bubsgarage.pocketrepeater;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -15,6 +16,8 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -45,7 +48,7 @@ import java.util.regex.Pattern;
 
 @SuppressLint("MissingPermission")
 public class MainActivity extends Activity implements RadioLink.Listener {
-    private static final String VERSION = "0.1.0";
+    private static final String VERSION = "0.1.1";
     private static final int REQ_PERMS = 1, REQ_EXPORT = 2, REQ_BT_ON = 3;
     private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|BTECH|BENSHI).*");
 
@@ -177,7 +180,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             stripes.addView(s, lp);
         }
         root.addView(stripes);
-        root.addView(text("POCKETREPEATER", HrlTheme.LOGO0, 26, true));
+        TextView title = text("POCKETREPEATER", HrlTheme.LOGO0, 28, true);
+        float w = title.getPaint().measureText("POCKETREPEATER");
+        title.getPaint().setShader(new LinearGradient(0, 0, w, 0,
+                new int[]{c(HrlTheme.LOGO0), c(HrlTheme.LOGO1), c(HrlTheme.LOGO2), c(HrlTheme.LOGO3), c(HrlTheme.LOGO4)},
+                null, Shader.TileMode.CLAMP));
+        root.addView(title);
         root.addView(text("HAMER RADIO LABS  ·  v" + VERSION + "  ·  UV-PRO PROGRAMMER", HrlTheme.SUB, 12, false));
         root.addView(rule());
 
@@ -207,7 +215,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
         root.addView(rule());
         logBtn = button("SHOW LOG", v -> toggleLog());
-        themeBtn = button("THEME: " + theme.name.toUpperCase(Locale.US), v -> nextTheme());
+        themeBtn = button("THEME: " + theme.name.toUpperCase(Locale.US), v -> pickTheme());
         root.addView(row(logBtn, button("COPY LOG", v -> copyLog())));
         root.addView(row(themeBtn));
         logView = text("", HrlTheme.DIM, 11, false);
@@ -268,9 +276,60 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         setStatus("Log copied.", HrlTheme.SUB);
     }
 
-    private void nextTheme() {
-        int i = Arrays.asList(HrlTheme.ALL).indexOf(theme);
-        theme = HrlTheme.ALL[(i + 1) % HrlTheme.ALL.length];
+    /** Theme picker: every HRL theme drawn in its own colours, same as the other HRL apps. */
+    private void pickTheme() {
+        Dialog d = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(0xFF000000);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(14), dp(18), dp(14), dp(24));
+        sv.addView(list);
+        list.addView(text("PICK A THEME", HrlTheme.LOGO0, 22, true));
+        list.addView(rule());
+        for (HrlTheme t : HrlTheme.ALL) {
+            boolean cur = t == theme;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFF000000);
+            bg.setStroke(dp(2), t.color(cur ? HrlTheme.HOT : HrlTheme.FRAME));
+            item.setBackground(bg);
+            LinearLayout bar = new LinearLayout(this);
+            for (int k = HrlTheme.LOGO0; k <= HrlTheme.LOGO4; k++) {
+                View sw = new View(this);
+                sw.setBackgroundColor(t.color(k));
+                bar.addView(sw, new LinearLayout.LayoutParams(0, dp(6), 1));
+            }
+            item.addView(bar);
+            TextView name = new TextView(this);
+            name.setText((cur ? "► " : "") + t.name.toUpperCase(Locale.US));
+            name.setTextColor(t.color(HrlTheme.HOT));
+            name.setTypeface(monoBold);
+            name.setTextSize(16);
+            name.setPadding(0, dp(6), 0, 0);
+            item.addView(name);
+            TextView note = new TextView(this);
+            note.setText(t.note);
+            note.setTextColor(t.color(HrlTheme.SUB));
+            note.setTypeface(mono);
+            note.setTextSize(12);
+            item.addView(note);
+            item.setOnClickListener(v -> {
+                d.dismiss();
+                applyTheme(t);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(8);
+            list.addView(item, lp);
+        }
+        d.setContentView(sv);
+        d.show();
+    }
+
+    private void applyTheme(HrlTheme t) {
+        theme = t;
         prefs.edit().putString(HrlTheme.KEY_THEME, theme.name).apply();
         // rebuild the screen in the new colours, keep what was read
         CharSequence st = status.getText();
