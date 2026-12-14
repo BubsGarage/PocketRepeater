@@ -1,3 +1,11 @@
+## PocketRepeater 0.5.5
+
+- New channels set the same flag bit the UV-Pro sets on every channel it saves (flags d4, not d0), so writes match the radio byte for byte
+
+## PocketRepeater 0.5.4
+
+- After a push, the repeaters written to the radio are unmarked so the next search starts fresh (any that didn't fit stay marked)
+
 ## PocketRepeater 0.5.3
 
 - Fix: writing checked the read-back byte for byte, so a channel the radio stored with a spare bit set counted as a failure. Now it checks the settings that matter

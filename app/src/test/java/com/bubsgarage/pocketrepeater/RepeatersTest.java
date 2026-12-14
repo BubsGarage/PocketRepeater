@@ -179,6 +179,7 @@ public class RepeatersTest {
         assertFalse(back.maxPower);
         assertTrue(back.wide);
         assertEquals("W6NTC", back.name());
+        assertTrue(back.sign);                  // the UV-Pro always stores this bit set (flags byte d4, not d0)
         assertArrayEquals(out, back.encode());
 
         c.program(r, "H", true, true);

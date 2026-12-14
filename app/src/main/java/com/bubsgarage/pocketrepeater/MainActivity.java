@@ -2192,7 +2192,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(button(ready ? "WRITE " + fits + " CHANNELS" : "Not ready to write", ready ? HOT : DIM, () -> push(list, start, fits)));
         c.add(blank());
         para(c, "Before writing, the radio is read again and backed up. Each channel is read back to check it. "
-                + "Restore puts it all back.", DIM);
+                + "Restore puts it all back. Once written, repeaters are unmarked so the next search starts fresh.", DIM);
         c.add(blank());
         frame(rows, c);
     }
@@ -2236,6 +2236,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                             return;
                         }
                         File before = lastBackup;
+                        final Set<String> written = new HashSet<>();
                         for (int i = 0; i < n; i++) {
                             Repeater r = list.get(i);
                             int id = start - 1 + i;
@@ -2251,17 +2252,33 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                             base.program(r, nm, power, tsql, rxOnlyFor(r));
                             setBusy("Writing CH " + (id + 1) + " " + nm + " (" + (i + 1) + "/" + n + ")...");
                             if (!writeAndVerify(base.encode())) {
-                                showMessage("Stopped at channel " + (id + 1) + ". Earlier channels were written. Check the log.", ALERT);
+                                unmark(written);
+                                showMessage("Stopped at channel " + (id + 1) + ". The ones before it were written and unmarked. Check the log.", ALERT);
                                 return;
                             }
+                            written.add(r.key());
                         }
-                        showMessage("Wrote " + n + " channels. Backup from before: " + (before != null ? backupWhen(before) : "?"), STN);
+                        unmark(written);
+                        int left = list.size() - n;
+                        showMessage("Wrote " + n + " channels and unmarked them" + (left > 0 ? " · " + left + " didn't fit, still marked" : "")
+                                + ". Backup from before: " + (before != null ? backupWhen(before) : "?"), STN);
                     } catch (InterruptedException ignored) {
                     } finally {
                         setBusy(null);
                         refresh();
                     }
                 }));
+    }
+
+    /** Takes repeaters off the marked list once they're in the radio, so the next search starts fresh. */
+    private void unmark(Set<String> keys) {
+        if (keys.isEmpty()) return;
+        handler.post(() -> {
+            Set<String> m = marks();
+            m.removeAll(keys);
+            prefs.edit().putStringSet(KEY_MARKS, m).apply();
+            render(false);
+        });
     }
 
     // ================================================================ my repeaters

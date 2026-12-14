@@ -116,6 +116,7 @@ final class Channel {
         medPower = "M".equals(power);
         scan = true;
         talkAround = false;
+        sign = true;          // every channel the UV-Pro saves has this bit set; set it too so writes match byte for byte
         txDisable = rxOnly;
         mute = false;
         fixedFreq = false;
