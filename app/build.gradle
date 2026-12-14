@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+// Release signing reads keystore.properties (not in git). See RELEASING.md.
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) keystore.load(new FileInputStream(keystoreFile))
+
 android {
     namespace 'com.bubsgarage.pocketrepeater'
     compileSdk 34
@@ -10,13 +15,25 @@ android {
         applicationId 'com.bubsgarage.pocketrepeater'
         minSdk 26
         targetSdk 34
-        versionCode 11
-        versionName '0.4.1'
+        versionCode 12
+        versionName '0.5.0'
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile rootProject.file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (keystoreFile.exists()) signingConfig signingConfigs.release
         }
     }
 

@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.4.1 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.5.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
@@ -45,3 +45,7 @@ Built for the BTECH UV-Pro. The same protocol is used by the UV-50PRO, GMRS-Pro,
 - Repeater data: [HearHam.com](https://hearham.com), offered free for use in apps
 
 Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup.
+
+## Updates
+
+Once releases are on GitHub, CONFIG > Updates checks for a new version, downloads it in the app and installs it (a quiet check also runs once a day; it can be turned off). See RELEASING.md.

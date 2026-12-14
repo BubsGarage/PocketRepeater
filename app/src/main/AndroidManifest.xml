@@ -18,6 +18,9 @@
     <!-- Only for "Download fresh lists" from HearHam. Everything else works offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- lets the Update page install a new version it downloaded (Android asks you once) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
@@ -36,5 +39,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- hands a downloaded update APK (cache/updates/) to Android's installer, read-only -->
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

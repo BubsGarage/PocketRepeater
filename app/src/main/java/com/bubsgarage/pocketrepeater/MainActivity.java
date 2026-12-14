@@ -15,6 +15,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,6 +30,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
@@ -44,6 +46,7 @@ import android.widget.ScrollView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -63,7 +66,11 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
+
+import com.bubsgarage.pocketrepeater.core.UpdateCheck;
+import com.bubsgarage.pocketrepeater.core.UpdateDownload;
 
 import static com.bubsgarage.pocketrepeater.HrlTheme.ALERT;
 import static com.bubsgarage.pocketrepeater.HrlTheme.DIM;
@@ -99,6 +106,28 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     static final String KEY_MARKS = "marks";
     static final String KEY_START = "startCh";
     static final String KEY_GMRS_RX = "gmrsRxOnly";     // optional: write GMRS channels with transmit off
+
+    static final String REPO = "BubsGarage/PocketRepeater";
+
+    // update check (GitHub releases), same as PocketPacket
+    static final String KEY_UPD_AUTO = "updAuto";       // check once a day when the app opens (default on)
+    static final String KEY_UPD_LAST = "updLast";       // when we last asked GitHub (ms)
+    static final String KEY_UPD_VER = "updVer";         // newest version GitHub has ("1.1")
+    static final String KEY_UPD_APK = "updApk";         // its APK download link
+    static final String KEY_UPD_PAGE = "updPage";       // its release page
+    static final String KEY_UPD_NOTES = "updNotes";     // its release notes
+    static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
+    private static final long UPD_EVERY = 24L * 3600 * 1000;
+    private boolean updChecking = false;
+    // in-app update download: the app fetches the APK itself, then hands it to Android's installer
+    private static final int DL_IDLE = 0, DL_RUNNING = 1, DL_READY = 2, DL_FAILED = 3;
+    private int dlState = DL_IDLE;
+    private String dlVer = "";
+    private long dlDone = 0, dlTotal = -1, dlLastDraw = 0;
+    private String dlError = "";
+    private File dlFile = null;
+    private AtomicBoolean dlCancel = null;
+    private boolean installPending = false;     // waiting for "Allow from this source"
 
     static final String HAM_URL = "https://hearham.com/api/repeaters/v1";
     static final String[] GMRS_STATES = {"california", "oregon", "washington", "idaho"};
@@ -278,6 +307,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
+        if (prefs.getBoolean(KEY_UPD_AUTO, true)
+                && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
+        if (installPending && dlState == DL_READY) {
+            // back from Android's "Install unknown apps" screen
+            if (getPackageManager().canRequestPackageInstalls()) {
+                installUpdate();
+            } else {
+                installPending = false;
+                showMessage("Installing isn't allowed yet. Tap Install to try again.", ALERT);
+            }
+        }
+        if (dlState == DL_IDLE && updateVersion().isEmpty()) clearUpdateFiles();   // tidy up after updating
     }
 
     @Override
@@ -319,6 +360,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "data": buildData(rows, imgs); break;
             case "log": buildLog(rows, imgs); break;
             case "themes": buildThemes(rows, imgs); break;
+            case "update": buildUpdate(rows, imgs); break;
             default:
                 if (screen.startsWith("help:")) buildHelp(rows, imgs, screen.substring(5));
                 else buildMain(rows, imgs);
@@ -487,6 +529,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         banner(rows, "REPEATER");
         rows.add(center("═══ by Hamer Radio Labs ═══", SUB, true));
         rows.add(new TermView.Row());
+        String upd = updateVersion();
+        if (!upd.isEmpty() && !upd.equals(prefs.getString(KEY_UPD_SKIP, ""))) {
+            TermView.Row ur = center("► UPDATE v" + upd + " READY · TAP ◄", ALERT, true);
+            ur.tap = c -> go("update");
+            ur.pressTok = SEC0;
+            rows.add(ur);
+            rows.add(new TermView.Row());
+        }
 
         // STATUS panel
         List<TermView.Row> st = new ArrayList<>();
@@ -588,6 +638,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             render(false);
         }));
         cf.add(item(sC, 8, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
+        String uv = updateVersion();
+        cf.add(item(sC, 9, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
+                uv.isEmpty() ? DIM : ALERT, c -> { if (updateVersion().isEmpty()) checkForUpdates(true); else go("update"); }));
+        boolean ua = prefs.getBoolean(KEY_UPD_AUTO, true);
+        cf.add(item(sC, 10, "Auto update check", SEC0, ua ? "[DAILY]" : "[OFF]", ua ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
+            render(false);
+        }));
         section(rows, sC, 'C', "CONFIG", cf);
 
         // [H] HELP
@@ -2610,6 +2668,256 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             for (String w : wrap(lines[i], W)) c.add(text(w, bad ? ALERT : lines[i].contains(" TX ") ? SUB : DIM));
         }
         c.add(blank());
+        frame(rows, c);
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            showMessage(url, HOT);
+        }
+    }
+
+    // ================================================================ updates
+
+    /** Newest version on GitHub if it's newer than this one, else "". */
+    private String updateVersion() {
+        String v = prefs.getString(KEY_UPD_VER, "");
+        return !v.isEmpty() && UpdateCheck.isNewer(v, versionName()) ? v : "";
+    }
+
+    /** Asks GitHub in the background. Manual checks report every result; daily ones stay quiet unless there's news. */
+    private void checkForUpdates(boolean manual) {
+        if (updChecking) return;
+        updChecking = true;
+        if (manual) { showMessage("Checking GitHub for updates…", HOT); render(false); }
+        final String ua = "PocketRepeater/" + versionName() + " (Android)";
+        new Thread(() -> {
+            UpdateCheck.Release r = null;
+            String err = null;
+            try {
+                r = UpdateCheck.fetchLatest(REPO, ua);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final UpdateCheck.Release rel = r;
+            final String error = err;
+            runOnUiThread(() -> {
+                updChecking = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (rel != null) {
+                    boolean wasNew = !updateVersion().equals(rel.version) || updateVersion().isEmpty();
+                    prefs.edit().putLong(KEY_UPD_LAST, System.currentTimeMillis())
+                            .putString(KEY_UPD_VER, rel.version).putString(KEY_UPD_APK, rel.apkUrl)
+                            .putString(KEY_UPD_PAGE, rel.page).putString(KEY_UPD_NOTES, rel.notes).apply();
+                    if (!updateVersion().isEmpty()) {
+                        if (manual || wasNew) showMessage("PocketRepeater v" + rel.version + " is out: CONFIG 9", ALERT);
+                        if (manual && !screen.equals("update")) { go("update"); return; }
+                    } else if (manual) {
+                        showMessage("You're up to date (v" + versionName() + ")", HOT);
+                    }
+                } else if (manual) {
+                    showMessage("Couldn't check: " + error, ALERT);
+                }
+                if (!booting) render(false);
+            });
+        }, "update-check").start();
+    }
+
+    /** Download / progress / install rows for the update page. */
+    private void addDownloadRows(List<TermView.Row> c, String v, String apk) {
+        boolean same = v.equals(dlVer);
+        if (dlState == DL_RUNNING && same) {
+            int pct = dlTotal > 0 ? (int) Math.min(100, dlDone * 100 / dlTotal) : -1;
+            c.add(new TermView.Row().add("Downloading v" + v + "  ", SEC0)
+                    .add(pct >= 0 ? pct + "%" : UpdateDownload.size(dlDone), HOT, true).noPress());
+            int bw = W - 2, fill = pct >= 0 ? pct * bw / 100 : 0;
+            c.add(new TermView.Row().add(rep('█', fill), HOT).add(rep('─', bw - fill), DIM).noPress());
+            if (dlTotal > 0) c.add(new TermView.Row()
+                    .add(UpdateDownload.size(dlDone) + " of " + UpdateDownload.size(dlTotal), SUB).noPress());
+            c.add(new TermView.Row().noPress());
+            c.add(button("Cancel download", DIM, () -> {
+                if (dlCancel != null) dlCancel.set(true);
+            }));
+        } else if (dlState == DL_READY && same) {
+            c.add(button("Install v" + v, HOT, this::installUpdate));
+        } else {
+            boolean failed = dlState == DL_FAILED && same;
+            if (failed) {
+                addWrapped(c, "Download failed: " + dlError, "! ", ALERT, ALERT, true);
+                c.add(new TermView.Row().noPress());
+            }
+            c.add(button((failed ? "Try again: " : "") + "Download & install v" + v, HOT,
+                    () -> startUpdateDownload(v, apk)));
+            if (failed) c.add(button("Download in the browser instead", SEC0, () -> {
+                showMessage("When it's downloaded, open it and tap Update", HOT);
+                openUrl(prefs.getString(KEY_UPD_APK, apk));
+            }));
+        }
+    }
+
+    private void clearUpdateFiles() {
+        File[] old = UpdateProvider.dir(this).listFiles();
+        if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored
+            f.delete();
+    }
+
+    /** Downloads the update APK into the app's own storage, then opens Android's installer. */
+    private void startUpdateDownload(String ver, String url) {
+        if (dlState == DL_RUNNING) return;
+        clearUpdateFiles();
+        File dir = UpdateProvider.dir(this);
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        final File dest = new File(dir, "PocketRepeater-" + ver + ".apk");
+        final AtomicBoolean cancel = new AtomicBoolean(false);
+        dlVer = ver;
+        dlDone = 0;
+        dlTotal = -1;
+        dlError = "";
+        dlFile = dest;
+        dlCancel = cancel;
+        dlState = DL_RUNNING;
+        showMessage("Downloading PocketRepeater v" + ver + "…", HOT);
+        render(false);
+        final String ua = "PocketRepeater/" + versionName() + " (Android)";
+        new Thread(() -> {
+            String err = null;
+            try {
+                // Ask GitHub again first: the saved link goes stale if the release's file is renamed.
+                String link = url;
+                try {
+                    UpdateCheck.Release r = UpdateCheck.fetchLatest(REPO, ua);
+                    if (r.version.equals(ver) && !r.apkUrl.isEmpty()) {
+                        link = r.apkUrl;
+                        final String fresh = link;
+                        runOnUiThread(() -> prefs.edit().putString(KEY_UPD_APK, fresh).apply());
+                    }
+                } catch (IOException ignored) {
+                    // carry on with the saved link
+                }
+                UpdateDownload.download(link, dest, ua, (done, total) -> runOnUiThread(() -> {
+                    if (dlCancel != cancel) return;
+                    dlDone = done;
+                    dlTotal = total;
+                    long now = System.currentTimeMillis();
+                    if (screen.equals("update") && now - dlLastDraw > 250) {
+                        dlLastDraw = now;
+                        render(false);
+                    }
+                }), cancel);
+                err = checkApk(dest);
+            } catch (IOException e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final String error = err;
+            runOnUiThread(() -> {
+                if (dlCancel != cancel) return;
+                if (cancel.get()) {
+                    dlState = DL_IDLE;
+                    //noinspection ResultOfMethodCallIgnored
+                    dest.delete();
+                    showMessage("Download cancelled", DIM);
+                } else if (error != null) {
+                    dlState = DL_FAILED;
+                    dlError = error;
+                    //noinspection ResultOfMethodCallIgnored
+                    dest.delete();
+                    showMessage("Update download failed", ALERT);
+                } else {
+                    dlState = DL_READY;
+                    installUpdate();
+                }
+                if (!isFinishing() && !booting) render(false);
+            });
+        }, "update-download").start();
+    }
+
+    /** Makes sure the download really is a newer PocketRepeater before offering it. Returns a problem, or null. */
+    private String checkApk(File f) {
+        PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+        if (pi == null) return "the file isn't a working app";
+        if (!getPackageName().equals(pi.packageName)) return "the file isn't PocketRepeater";
+        String v = pi.versionName == null ? "" : pi.versionName;
+        if (!UpdateCheck.isNewer(v, versionName())) return "the file (v" + v + ") isn't newer than this one";
+        return null;
+    }
+
+    /** Hands the downloaded APK to Android's installer, asking for install permission first if needed. */
+    private void installUpdate() {
+        if (dlFile == null || !dlFile.exists()) {
+            dlState = DL_IDLE;
+            showMessage("The download is gone. Download it again.", ALERT);
+            render(false);
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            installPending = true;
+            showMessage("Turn on Allow from this source, then come back", ALERT);
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                showMessage("Allow PocketRepeater to install apps in Android Settings", ALERT);
+            }
+            return;
+        }
+        installPending = false;
+        try {
+            Uri uri = UpdateProvider.uriFor(this, dlFile);
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, UpdateProvider.MIME)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            showMessage("Tap Update to install v" + dlVer, HOT);
+            startActivity(i);
+        } catch (Exception e) {
+            dlState = DL_FAILED;
+            dlError = "couldn't open Android's installer";
+            render(false);
+        }
+    }
+
+    private void buildUpdate(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        String v = updateVersion();
+        pageHeader(rows, imgs, "UPDATE", v.isEmpty() ? "You have the newest version"
+                : "v" + v + " is out · you have v" + versionName());
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        if (v.isEmpty()) {
+            c.add(new TermView.Row().add("PocketRepeater v" + versionName() + " is the latest release.", SEC0).noPress());
+            c.add(new TermView.Row().noPress());
+            c.add(button("Check again", HOT, () -> checkForUpdates(true)));
+        } else {
+            final String apk = prefs.getString(KEY_UPD_APK, ""), page = prefs.getString(KEY_UPD_PAGE, "");
+            if (!apk.isEmpty()) addDownloadRows(c, v, apk);
+            c.add(button("Release page on GitHub", SEC0, () -> openUrl(page.isEmpty()
+                    ? "https://github.com/" + REPO + "/releases/latest" : page)));
+            final String ver = v;
+            c.add(button("Not now", DIM, () -> {
+                prefs.edit().putString(KEY_UPD_SKIP, ver).apply();
+                onBackPressed();
+            }));
+            c.add(new TermView.Row().noPress());
+            addWrapped(c, "Your settings, marks, backups and repeaters stay put: the new version installs over this one.",
+                    "· ", HOT, SUB, false);
+            addWrapped(c, "The first time, Android asks you to allow PocketRepeater to install apps. Turn on "
+                    + "Allow from this source, then come back.", "· ", HOT, SUB, false);
+            String notes = prefs.getString(KEY_UPD_NOTES, "");
+            if (!notes.isEmpty()) {
+                c.add(new TermView.Row().noPress());
+                c.add(new TermView.Row().add("WHAT'S NEW", HOT, true).noPress());
+                for (String l : notes.split("\n")) {
+                    l = l.replace("**", "").replace("`", "").trim();
+                    if (l.isEmpty()) continue;
+                    if (l.startsWith("#")) c.add(new TermView.Row().add(fit(l.replaceAll("^#+\\s*", ""), W), SUB, true).noPress());
+                    else if (l.startsWith("- ") || l.startsWith("* ")) addWrapped(c, l.substring(2), "· ", HOT, SEC0, false);
+                    else for (String w : wrap(l, W)) c.add(new TermView.Row().add(w, SEC0).noPress());
+                }
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        for (TermView.Row r : c) if (r.tap == null) r.noPress();
         frame(rows, c);
     }
 
