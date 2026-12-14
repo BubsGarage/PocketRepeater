@@ -1312,7 +1312,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String where = dist(r.km) + " " + Geo.compass(r.bearing);
         String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
         TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
-                .add(fit(r.city + extra, W - 14), r.fm ? SUB : ALERT, false);
+                .add(fit(r.place() + extra, W - 14), r.fm ? SUB : ALERT, false);
         b.tap = tap;
         b.pressTok = SEC0;
         c.add(a);
@@ -1344,7 +1344,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void rename(Repeater r) {
         String cur = customName(r) ? nameFor(r) : "";
-        textDialog("CHANNEL NAME", r.call + " " + r.freq() + (r.city.isEmpty() ? "" : " · " + r.city)
+        textDialog("CHANNEL NAME", r.call + " " + r.freq() + " · " + r.place()
                         + ". Up to 10 characters, shown on the radio. Leave blank to use " + r.channelName() + ".",
                 cur, false, v -> {
                     String n = v.trim();
@@ -1512,7 +1512,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void buildPush(List<TermView.Row> rows, List<TermView.Img> imgs) {
         List<Repeater> list = markedRepeaters();
-        pageHeader(rows, imgs, "PUSH TO RADIO", "Write marked repeaters into channels");
+        pageHeader(rows, imgs, "PUSH TO RADIO", "Marked repeaters into channels");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         boolean conn = connected();
@@ -1568,6 +1568,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             pr.tap = col -> rename(r);
             pr.pressTok = SEC0;
             c.add(pr);
+            String where = hasLoc() ? "  ·  " + dist(r.km) + " " + Geo.compass(r.bearing) : "";
+            TermView.Row lr = new TermView.Row().add("      ", DIM)
+                    .add(fit(r.place(), W - 6 - where.length()), SUB, false).add(where, DIM, false);
+            lr.tap = col -> rename(r);
+            lr.pressTok = SEC0;
+            c.add(lr);
             if (!was.isEmpty()) c.add(new TermView.Row().add("      was " + fit(was, W - 10), DIM, false).noPress());
         }
         if (anyRxOnly) {

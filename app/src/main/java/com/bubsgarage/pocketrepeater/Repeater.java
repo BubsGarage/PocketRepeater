@@ -54,6 +54,11 @@ final class Repeater {
         return txTone < 6700 ? t : "T" + t;
     }
 
+    /** Where it is: the listed town, or its grid square if the list has no town. */
+    String place() {
+        return city.trim().isEmpty() ? Geo.grid(lat, lon) : city.trim();
+    }
+
     /** True if a name fits the radio: 1-10 plain characters (letters, numbers, symbols, spaces). */
     static boolean validName(String n) {
         return n != null && !n.trim().isEmpty() && n.trim().length() <= 10 && n.matches("[\\x20-\\x7E]+");
