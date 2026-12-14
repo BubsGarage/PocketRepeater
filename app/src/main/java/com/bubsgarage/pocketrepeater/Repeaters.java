@@ -28,6 +28,8 @@ final class Repeaters {
 
     static final List<Repeater> ham = new ArrayList<>();
     static final List<Repeater> gmrs = new ArrayList<>();
+    /** Repeaters the user typed in. Saved by the app, not part of HearHam's data. */
+    static final List<Repeater> mine = new ArrayList<>();
     /** Field names seen in the data, for the data check screen. */
     static final Set<String> hamFields = new LinkedHashSet<>();
     static final Set<String> gmrsFields = new LinkedHashSet<>();
@@ -105,15 +107,14 @@ final class Repeaters {
         return 0;
     }
 
-    private static final Pattern DCS = Pattern.compile("(?i)(?:^|[^a-z])d\\s*(\\d{3})|dcs\\s*(\\d{3})");
+    private static final Pattern DCS = Pattern.compile("(?i)(?:^|[^a-z])(?:dcs|dpl|d)\\s*(\\d{3})");
 
     /** Tone code as the radio stores it: 0 none, DCS code, or CTCSS x 100. */
     static int toneCode(String s) {
         if (s == null || s.isEmpty()) return 0;
         Matcher d = DCS.matcher(s);
         if (d.find()) {
-            String g = d.group(1) != null ? d.group(1) : d.group(2);
-            return Integer.parseInt(g);
+            return Integer.parseInt(d.group(1));
         }
         double v = num(s);
         if (Double.isNaN(v)) return 0;
@@ -254,6 +255,13 @@ final class Repeaters {
         if (wantGmrs) synchronized (gmrs) {
             pool.addAll(gmrs);
         }
+        synchronized (mine) {
+            for (Repeater r : mine) {
+                if (!r.hasLoc()) continue;
+                String b = r.band();
+                if (wantGmrs ? b.equals("GMRS") : bands.contains(b)) pool.add(r);
+            }
+        }
         List<Repeater> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (Repeater r : pool) {
@@ -271,6 +279,10 @@ final class Repeaters {
     }
 
     static Repeater byKey(String key) {
+        if (key.startsWith("M|")) synchronized (mine) {
+            for (Repeater r : mine) if (r.key().equals(key)) return r;
+            return null;
+        }
         boolean g = key.startsWith("G|");
         List<Repeater> l = g ? gmrs : ham;
         synchronized (l) {
@@ -442,9 +454,20 @@ final class Repeaters {
             List<List<String>> rows = parse(text);
             List<Map<String, String>> out = new ArrayList<>();
             if (rows.isEmpty()) return out;
+            // HearHam's GMRS files start with "Name,..." / "icon,..." / blank lines before the real
+            // column headings, so use the first row that looks like headings.
+            int hr = 0;
+            for (int r = 0; r < Math.min(rows.size(), 15); r++) {
+                int known = 0;
+                for (String h : rows.get(r)) if (HEADINGS.contains(key(h))) known++;
+                if (known >= 3) {
+                    hr = r;
+                    break;
+                }
+            }
             List<String> head = new ArrayList<>();
-            for (String h : rows.get(0)) head.add(h.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", ""));
-            for (int r = 1; r < rows.size(); r++) {
+            for (String h : rows.get(hr)) head.add(key(h));
+            for (int r = hr + 1; r < rows.size(); r++) {
                 List<String> row = rows.get(r);
                 if (row.size() == 1 && row.get(0).trim().isEmpty()) continue;
                 Map<String, String> m = new HashMap<>();
@@ -452,6 +475,14 @@ final class Repeaters {
                 out.add(m);
             }
             return out;
+        }
+
+        private static final Set<String> HEADINGS = new java.util.HashSet<>(java.util.Arrays.asList(
+                "callsign", "call", "frequency", "freq", "output", "latitude", "lat", "longitude", "lon", "lng",
+                "offset", "input", "tone", "encode", "decode", "city", "location", "mode"));
+
+        private static String key(String h) {
+            return h.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
         }
 
         static List<List<String>> parse(String t) {

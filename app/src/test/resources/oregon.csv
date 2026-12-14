@@ -1,0 +1,15 @@
+Name,OregonGMRS,,,,,,,,,,
+icon,https://hearham.com/gmrscsv/GmrsTower.svg,,,,,,,,,,
+,,,,,,,,,,,
+url,callsign,city,latitude,longitude,mode,encode,decode,frequency,offset,description,active
+http://oregongmrs.org/,NV725,"Grants Pass",42.489389,-123.305472,FM,141.3,141.3,462.725,5,Motorola XPR8300,TRUE
+http://oregongmrs.org/,BALDY575,"Grants Pass",42.490687,-123.231502,FM,179.9,179.9,462.575,5,2x Kenwood TK890,TRUE
+http://oregongmrs.org/,IV550,Selma,42.258,123.6618,FM,141.3,141.3,462.55,5,Kenwood TKR850,TRUE
+http://oregongmrs.org/,ELK675,Wimer,42.541231,-123.24728,FM,141.3,141.3,462.675,5,Kenwood TKR820,TRUE
+http://oregongmrs.org/,ROGUE625,Galice,42.571913,-123.59771,FM,"DPL 743N","DPL 743N",462.625,5,Galice / Josephine (Retevis repeater 5w),FALSE
+http://oregongmrs.org/,PHOENIX700,Phoenix,42.298183,-122.750687,FM,"DPL 743N","DPL 743N",462.7,5,Phoenix 40w Kenwood TKR850 repeater,TRUE
+http://oregongmrs.org/,FM675,Beatty,42.47995,-121.203346,FM,127.3,127.3,462.675,5,Ferguson Mtn 30w Kenwood,TRUE
+http://oregongmrs.org/,KF600,"Klamath Falls",42.47995,-121.203346,FM,127.3,127.3,462.6,5,35w Kenwood TKR-850,TRUE
+http://oregongmrs.org/,SW550,Sutherlin,43.39401,-123.29455,FM,127.3,127.3,462.55,5,lower elevation repeater - Kenwood TK-860,TRUE
+http://oregongmrs.org/,RB-575,Roseburg,43.20358,-123.33451,FM,DPL 606N,DPL 606N,462.575,5,25w repeater Kenwood TK-860,TRUE
+http://oregongmrs.org/,HP575,Hard Peak CA,41.62801,-122.2314,FM,DPL 606N,DPL 606N,462.575,5,25w repeater Kenwood TKR-850,TRUE

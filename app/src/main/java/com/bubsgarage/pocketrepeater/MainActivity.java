@@ -98,6 +98,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     static final String KEY_LOC_LAT = "locLat", KEY_LOC_LON = "locLon", KEY_LOC_LABEL = "locLabel";
     static final String KEY_MARKS = "marks";
     static final String KEY_START = "startCh";
+    static final String KEY_GMRS_RX = "gmrsRxOnly";     // optional: write GMRS channels with transmit off
 
     static final String HAM_URL = "https://hearham.com/api/repeaters/v1";
     static final String[] GMRS_STATES = {"california", "oregon", "washington", "idaho"};
@@ -141,6 +142,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private RadioLink link;
+    private Repeater form;                            // repeater being added or edited
+    private boolean formOffsetSet;                    // user typed an offset (don't replace it with the standard one)
     private BluetoothLeScanner scanner;
     private boolean scanning;
     private final Map<String, ScanResult> found = new LinkedHashMap<>();
@@ -190,6 +193,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         File[] old = Backup.list(this);
         if (old.length > 0) lastBackup = old[0];
         loadLists();
+        loadMine();
 
         Window win = getWindow();
         win.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
@@ -304,6 +308,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "radio": buildRadio(rows, imgs); break;
             case "chans": buildChannels(rows, imgs); break;
             case "groups": buildGroups(rows, imgs); break;
+            case "mine": buildMine(rows, imgs); break;
+            case "editrep": buildRepeaterForm(rows, imgs); break;
             case "restore": buildRestore(rows, imgs); break;
             case "loc": buildLocation(rows, imgs); break;
             case "bands": buildBands(rows, imgs); break;
@@ -542,8 +548,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             render(false);
         }));
         fr.add(item(sF, 6, "Search", SEC0, "[GO]", HOT, c -> search()));
-        fr.add(item(sF, 7, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
-        fr.add(item(sF, 8, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        fr.add(item(sF, 7, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
+        fr.add(item(sF, 8, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 9, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
         // [L] LISTS
@@ -575,13 +582,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             render(false);
         }));
         cf.add(item(sC, 6, "Probe channel IDs", SEC0, probeResult >= 0 ? "[" + probeResult + "]" : "[TEST]", SUB, c -> probe()));
-        cf.add(item(sC, 7, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
+        boolean grx = prefs.getBoolean(KEY_GMRS_RX, false);
+        cf.add(item(sC, 7, "GMRS receive only", SEC0, grx ? "[ON]" : "[OFF]", grx ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_GMRS_RX, !prefs.getBoolean(KEY_GMRS_RX, false)).apply();
+            render(false);
+        }));
+        cf.add(item(sC, 8, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
         section(rows, sC, 'C', "CONFIG", cf);
 
         // [H] HELP
         List<TermView.Row> hl = new ArrayList<>();
         hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
-        hl.add(item(sH, 2, "GMRS on a UV-Pro", SEC0, null, HOT, c -> go("help:gmrs")));
+        hl.add(item(sH, 2, "GMRS repeaters", SEC0, null, HOT, c -> go("help:gmrs")));
         hl.add(item(sH, 3, "About & credits", SEC0, null, HOT, c -> go("help:about")));
         section(rows, sH, 'H', "HELP", hl);
         rows.add(new TermView.Row());
@@ -1751,7 +1763,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 .add(fit(r.tone(), W - 31), STN, false);
         a.tap = tap;
         a.pressTok = SEC0;
-        String where = dist(r.km) + " " + Geo.compass(r.bearing);
+        String where = r.hasLoc() && hasLoc() && !Double.isNaN(r.km) ? dist(r.km) + " " + Geo.compass(r.bearing) : r.mine ? "MINE" : "";
         String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
         TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
                 .add(fit(r.place() + extra, W - 14), r.fm ? SUB : ALERT, false);
@@ -1868,9 +1880,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         for (String k : marks()) {
             Repeater r = Repeaters.byKey(k);
             if (r == null) continue;
-            if (hasLoc()) {
+            if (hasLoc() && r.hasLoc()) {
                 r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
                 r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+            } else {
+                r.km = Double.NaN;          // sorts last
             }
             out.add(r);
         }
@@ -1948,8 +1962,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private boolean rxOnlyFor(Repeater r) {
-        Proto.DevInfo d = devInfo;
-        return r.band().equals("GMRS") && (d == null || !d.gmrs);
+        return r.band().equals("GMRS") && prefs.getBoolean(KEY_GMRS_RX, false);
     }
 
     private void buildPush(List<TermView.Row> rows, List<TermView.Img> imgs) {
@@ -2011,7 +2024,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             pr.tap = col -> rename(r);
             pr.pressTok = SEC0;
             c.add(pr);
-            String where = hasLoc() ? "  ·  " + dist(r.km) + " " + Geo.compass(r.bearing) : "";
+            String where = hasLoc() && r.hasLoc() && !Double.isNaN(r.km) ? "  ·  " + dist(r.km) + " " + Geo.compass(r.bearing) : "";
             TermView.Row lr = new TermView.Row().add("      ", DIM)
                     .add(fit(r.place(), W - 6 - where.length()), SUB, false).add(where, DIM, false);
             lr.tap = col -> rename(r);
@@ -2021,7 +2034,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         if (anyRxOnly) {
             c.add(blank());
-            para(c, "RX = GMRS repeater on a ham radio: written receive-only (transmit off). See HELP.", ALERT);
+            para(c, "RX = written receive only (CONFIG > GMRS receive only is on).", DIM);
         }
         c.add(blank());
         boolean ready = conn && encoderGood() && !list.isEmpty() && fits > 0;
@@ -2098,6 +2111,310 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         refresh();
                     }
                 }));
+    }
+
+    // ================================================================ my repeaters
+
+    private File mineFile() {
+        return new File(getFilesDir(), "my_repeaters.json");
+    }
+
+    private void loadMine() {
+        List<Repeater> out = new ArrayList<>();
+        File f = mineFile();
+        if (f.exists()) {
+            try (InputStream in = new FileInputStream(f)) {
+                org.json.JSONArray arr = new org.json.JSONArray(Repeaters.readAll(in));
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.getJSONObject(i);
+                    Repeater r = new Repeater();
+                    r.mine = true;
+                    r.id = o.optString("id", String.valueOf(i));
+                    r.call = o.optString("call", "");
+                    r.city = o.optString("city", "");
+                    r.mode = "FM";
+                    r.outHz = o.optLong("out_hz", 0);
+                    r.offHz = o.optLong("off_hz", 0);
+                    r.txTone = o.optInt("tx_tone", 0);
+                    r.rxTone = o.optInt("rx_tone", 0);
+                    r.lat = o.has("lat") ? o.optDouble("lat", Double.NaN) : Double.NaN;
+                    r.lon = o.has("lon") ? o.optDouble("lon", Double.NaN) : Double.NaN;
+                    if (r.outHz > 0) out.add(r);
+                }
+            } catch (Exception e) {
+                onLog("my repeaters: " + e);
+            }
+        }
+        synchronized (Repeaters.mine) {
+            Repeaters.mine.clear();
+            Repeaters.mine.addAll(out);
+        }
+    }
+
+    private void saveMine() {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            synchronized (Repeaters.mine) {
+                for (Repeater r : Repeaters.mine) {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("id", r.id);
+                    o.put("call", r.call);
+                    o.put("city", r.city);
+                    o.put("out_hz", r.outHz);
+                    o.put("off_hz", r.offHz);
+                    o.put("tx_tone", r.txTone);
+                    o.put("rx_tone", r.rxTone);
+                    if (r.hasLoc()) {
+                        o.put("lat", r.lat);
+                        o.put("lon", r.lon);
+                    }
+                    arr.put(o);
+                }
+            }
+            try (OutputStream out = new FileOutputStream(mineFile())) {
+                out.write(arr.toString(1).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            showMessage("Couldn't save: " + e.getMessage(), ALERT);
+        }
+    }
+
+    private void buildMine(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        List<Repeater> list;
+        synchronized (Repeaters.mine) {
+            list = new ArrayList<>(Repeaters.mine);
+        }
+        pageHeader(rows, imgs, "MY REPEATERS", list.size() + " typed in, saved on this phone");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        c.add(button("Add a repeater", HOT, () -> openForm(null)));
+        c.add(blank());
+        if (list.isEmpty()) {
+            para(c, "Add repeaters that aren't in HearHam's lists, or your own. With a location they show up in searches too.", DIM);
+        } else {
+            para(c, "Tap a repeater to mark it for pushing. Tap EDIT to change or delete it.", DIM);
+            c.add(blank());
+            Set<String> m = marks();
+            for (int i = 0; i < list.size(); i++) {
+                Repeater r = list.get(i);
+                if (hasLoc() && r.hasLoc()) {
+                    r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
+                    r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+                } else {
+                    r.km = Double.NaN;
+                }
+                if (i > 0) c.add(blank());
+                addRepeaterRows(c, r, m, i);
+                TermView.Row e = new TermView.Row().add("    " + pad(r.band() + (r.hasLoc() ? "" : " · no location"), 26), DIM, false)
+                        .add("[EDIT]", SEC0, true);
+                e.tap = col -> openForm(r);
+                e.pressTok = SEC0;
+                c.add(e);
+            }
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    /** Opens the add/edit form on a copy, so Cancel leaves the saved one alone. */
+    private void openForm(Repeater r) {
+        Repeater f = new Repeater();
+        f.mine = true;
+        f.mode = "FM";
+        f.lat = Double.NaN;
+        f.lon = Double.NaN;
+        if (r != null) {
+            f.id = r.id;
+            f.call = r.call;
+            f.city = r.city;
+            f.outHz = r.outHz;
+            f.offHz = r.offHz;
+            f.txTone = r.txTone;
+            f.rxTone = r.rxTone;
+            f.lat = r.lat;
+            f.lon = r.lon;
+        }
+        form = f;
+        formOffsetSet = r != null;
+        go("editrep");
+    }
+
+    private TermView.Row formRow(String label, String value, int tok, Runnable action) {
+        TermView.Row r = new TermView.Row().add(dots(label, 13) + " ", SEC0, false).add(fit(value, W - 14), tok, true);
+        r.tap = col -> action.run();
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private void buildRepeaterForm(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        Repeater f = form;
+        if (f == null) {
+            buildMine(rows, imgs);
+            return;
+        }
+        boolean existing = !f.id.isEmpty();
+        pageHeader(rows, imgs, existing ? "EDIT REPEATER" : "ADD REPEATER", "Tap a line to fill it in");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        c.add(formRow("Call / name", f.call.isEmpty() ? "tap to set" : f.call, f.call.isEmpty() ? DIM : HOT, () ->
+                textDialog("CALL / NAME", "The repeater's callsign or a name. The first 10 characters go on the radio.", f.call, false, v -> {
+                    f.call = v.trim().toUpperCase(Locale.US);
+                    render(false);
+                    return true;
+                })));
+        c.add(formRow("Output MHz", f.outHz > 0 ? f.freq() + "  (" + f.band() + ")" : "tap to set", f.outHz > 0 ? HOT : ALERT, () ->
+                textDialog("OUTPUT FREQUENCY", "What the radio listens on, in MHz, e.g. 146.730 or 462.650.",
+                        f.outHz > 0 ? f.freq() : "", false, v -> {
+                            long hz = Repeaters.freqHz(v);
+                            if (hz < 1_000_000) {
+                                showMessage("Enter a frequency in MHz, like 146.730", ALERT);
+                                return false;
+                            }
+                            f.outHz = hz;
+                            if (!formOffsetSet) f.offHz = Repeaters.standardOffset(hz);
+                            render(false);
+                            return true;
+                        })));
+        String offText = f.outHz > 0 ? f.offset() + "  (TX " + String.format(Locale.US, "%.3f", f.txHz() / 1e6) + ")" : f.offset();
+        c.add(formRow("Offset", offText, HOT, () ->
+                textDialog("OFFSET", "In MHz: -0.6, +0.6, +5, -5, or 0 for simplex.",
+                        f.offHz == 0 ? "0" : String.format(Locale.US, "%+.3f", f.offHz / 1e6), false, v -> {
+                            long off = Repeaters.offsetHz(v.trim().isEmpty() ? "0" : v);
+                            if (off == Long.MIN_VALUE || off == Long.MAX_VALUE || off == Long.MAX_VALUE - 1) {
+                                showMessage("Enter the offset in MHz, like -0.6 or +5", ALERT);
+                                return false;
+                            }
+                            f.offHz = off;
+                            formOffsetSet = true;
+                            render(false);
+                            return true;
+                        })));
+        c.add(formRow("Tone (TX)", f.txTone == 0 ? "none" : f.tone(), f.txTone == 0 ? DIM : HOT, () -> toneDialog("TX TONE",
+                "The tone the repeater needs to open: CTCSS like 100.0, or DCS like D023. Blank = none.", f.txTone, t -> f.txTone = t)));
+        c.add(formRow("Tone (RX)", f.rxTone == 0 ? "none" : Channel.subAudio(f.rxTone), f.rxTone == 0 ? DIM : HOT, () -> toneDialog("RX TONE",
+                "Only used when CONFIG > Tone squelch is on. Blank = same as the TX tone.", f.rxTone, t -> f.rxTone = t)));
+        c.add(formRow("Town", f.city.isEmpty() ? "optional" : f.city, f.city.isEmpty() ? DIM : HOT, () ->
+                textDialog("TOWN", "Where the repeater is (optional).", f.city, false, v -> {
+                    f.city = v.trim();
+                    render(false);
+                    return true;
+                })));
+        c.add(formRow("Location", f.hasLoc() ? Geo.grid(f.lat, f.lon) + String.format(Locale.US, " %.3f,%.3f", f.lat, f.lon) : "none (optional)",
+                f.hasLoc() ? HOT : DIM, this::formLocation));
+        c.add(blank());
+        para(c, "With a location it shows up in searches, sorted by distance. Without one it still lists under My repeaters, ready to mark.", DIM);
+        c.add(blank());
+        c.add(button("SAVE", HOT, this::saveForm));
+        if (existing) c.add(button("Delete this repeater", ALERT, () -> confirm("Delete " + (f.call.isEmpty() ? "this repeater" : f.call) + "?", () -> {
+            synchronized (Repeaters.mine) {
+                Repeaters.mine.removeIf(x -> x.id.equals(f.id));
+            }
+            saveMine();
+            Set<String> m = marks();
+            m.remove(f.key());
+            prefs.edit().putStringSet(KEY_MARKS, m).apply();
+            form = null;
+            onBackPressed();
+            showMessage("Deleted", DIM);
+        })));
+        c.add(button("Cancel", DIM, () -> {
+            form = null;
+            onBackPressed();
+        }));
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void toneDialog(String title, String info, int cur, java.util.function.IntConsumer set) {
+        textDialog(title, info, cur == 0 ? "" : Channel.subAudio(cur), false, v -> {
+            String t = v.trim();
+            if (t.isEmpty() || t.equalsIgnoreCase("none")) {
+                set.accept(0);
+                render(false);
+                return true;
+            }
+            int code = Repeaters.toneCode(t);
+            if (code == 0) {
+                showMessage("Use a CTCSS tone like 100.0 or a DCS code like D023", ALERT);
+                return false;
+            }
+            set.accept(code);
+            render(false);
+            return true;
+        });
+    }
+
+    private void formLocation() {
+        Repeater f = form;
+        if (f == null) return;
+        String[] opts = hasLoc()
+                ? new String[]{"Use my search location (" + Geo.grid(locLat(), locLon()) + ")", "Enter grid square", "Enter lat/lon", "No location"}
+                : new String[]{"Enter grid square", "Enter lat/lon", "No location"};
+        int shift = hasLoc() ? 0 : 1;
+        menuDialog("REPEATER LOCATION", "Where the repeater's antenna is. A grid square is close enough.", opts, -1, "CANCEL", which -> {
+            switch (which + shift) {
+                case 0:
+                    f.lat = locLat();
+                    f.lon = locLon();
+                    render(false);
+                    break;
+                case 1:
+                    textDialog("GRID SQUARE", "4 or 6 characters, e.g. DM13 or DM13jc.", "", false, v -> {
+                        double[] ll = Geo.gridToLatLon(v);
+                        if (ll == null) {
+                            showMessage("That isn't a grid square", ALERT);
+                            return false;
+                        }
+                        f.lat = ll[0];
+                        f.lon = ll[1];
+                        render(false);
+                        return true;
+                    });
+                    break;
+                case 2:
+                    textDialog("LAT/LON", "Decimal degrees, e.g. 33.1434, -117.1661", "", false, v -> {
+                        double[] ll = Geo.parseLatLon(v);
+                        if (ll == null) {
+                            showMessage("Use two numbers, like 33.14, -117.16", ALERT);
+                            return false;
+                        }
+                        f.lat = ll[0];
+                        f.lon = ll[1];
+                        render(false);
+                        return true;
+                    });
+                    break;
+                default:
+                    f.lat = Double.NaN;
+                    f.lon = Double.NaN;
+                    render(false);
+            }
+        });
+    }
+
+    private void saveForm() {
+        Repeater f = form;
+        if (f == null) return;
+        if (f.outHz <= 0) {
+            showMessage("Set the output frequency first", ALERT);
+            return;
+        }
+        if (f.call.isEmpty()) f.call = "MY RPTR";
+        boolean isNew = f.id.isEmpty();
+        if (isNew) f.id = String.valueOf(System.currentTimeMillis());
+        synchronized (Repeaters.mine) {
+            Repeaters.mine.removeIf(x -> x.id.equals(f.id));
+            Repeaters.mine.add(f);
+        }
+        saveMine();
+        if (isNew) {      // new ones start marked, ready to push
+            Set<String> m = marks();
+            m.add(f.key());
+            prefs.edit().putStringSet(KEY_MARKS, m).apply();
+        }
+        form = null;
+        onBackPressed();
+        showMessage("Saved " + f.call + (isNew ? " · marked for pushing" : ""), STN);
     }
 
     // ================================================================ lists
@@ -2467,14 +2784,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         switch (id) {
             case "gmrs":
                 return new String[]{
-                        "# GMRS ON A UV-PRO",
-                        "PocketRepeater can search HearHam's GMRS repeater lists (California, Oregon, Washington and Idaho for now).",
+                        "# GMRS REPEATERS",
+                        "Switch FIND > Service to GMRS to search GMRS repeaters instead of ham ones.",
                         "",
-                        "! The UV-Pro is an amateur radio. It isn't certified for GMRS, so transmitting on GMRS with it isn't legal.",
-                        "",
-                        "- On a ham-only radio, GMRS repeaters are written RECEIVE ONLY (transmit turned off), so you can listen.",
-                        "- On a GMRS radio (GMRS-Pro, GMRS-50PRO) they're written normally. You still need a GMRS license.",
-                        "- The radio reports which kind it is when it connects.",
+                        "- HearHam has GMRS lists for California, Oregon and Idaho. (Its Washington file is currently a copy of Oregon's.)",
+                        "- Not listed? Add it yourself: FIND > My repeaters > Add a repeater.",
+                        "- GMRS repeaters use a +5 MHz offset. Most use a CTCSS or DCS tone: check the listing.",
+                        "- CONFIG > GMRS receive only writes GMRS channels with transmit off, if you only want to listen.",
                 };
             case "about":
                 return new String[]{

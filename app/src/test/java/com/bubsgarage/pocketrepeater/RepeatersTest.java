@@ -126,6 +126,8 @@ public class RepeatersTest {
         assertEquals(6700, Repeaters.toneCode("67"));
         assertEquals(23, Repeaters.toneCode("D023N"));
         assertEquals(754, Repeaters.toneCode("DCS 754"));
+        assertEquals(743, Repeaters.toneCode("DPL 743N"));
+        assertEquals(606, Repeaters.toneCode("DPL 606N"));
         assertEquals(0, Repeaters.toneCode("CSQ"));
         assertEquals(0, Repeaters.toneCode("0.0"));
         assertEquals(-600_000L, Repeaters.offsetHz("-0.600"));
@@ -190,6 +192,69 @@ public class RepeatersTest {
         assertEquals("PALOMAR MT", Channel.decode(c.encode(), 0, 25).name());
         c.program(r, "  ", "H", false, false);           // blank -> callsign
         assertEquals("W6NTC", Channel.decode(c.encode(), 0, 25).name());
+    }
+
+    /** HearHam's real GMRS files: three lines of preamble before the headings, DPL tones, TRUE/FALSE active. */
+    @Test
+    public void realHearHamGmrsFiles() throws Exception {
+        Repeaters.clearGmrs();
+        for (String st : new String[]{"california", "oregon", "idaho"}) {
+            try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream(st + ".csv")) {
+                assertNotNull(st, in);
+                Repeaters.addGmrsCsv(in, st);
+            }
+        }
+        // CA 4 + OR 11 (1 inactive) + ID 3
+        assertEquals(17, Repeaters.gmrs.size());
+        assertTrue(Repeaters.gmrsFields.contains("frequency"));
+        Repeater ca = null, dpl = null, id = null;
+        for (Repeater r : Repeaters.gmrs) {
+            if (r.call.equals("WPUI299")) ca = r;
+            if (r.call.equals("PHOENIX700")) dpl = r;
+            if (r.call.equals("WSAP632") && r.city.equals("Garden City")) id = r;
+            assertFalse("inactive one skipped", r.call.equals("ROGUE625"));
+            assertEquals("GMRS", r.band());
+        }
+        assertNotNull(ca);
+        assertEquals(462_550_000L, ca.outHz);
+        assertEquals(5_000_000L, ca.offHz);
+        assertEquals(14130, ca.txTone);
+        assertEquals(37.1165, ca.lat, 1e-6);
+        assertNotNull(dpl);
+        assertEquals(743, dpl.txTone);       // "DPL 743N"
+        assertEquals("D743", dpl.tone());
+        assertNotNull(id);
+        assertEquals(454, id.txTone);        // "D454N"
+        // Garden City, Idaho search finds the Idaho ones
+        List<Repeater> near = Repeaters.search(true, new HashSet<>(), true, 43.62, -116.3, 50, 50);
+        assertEquals(3, near.size());
+    }
+
+    @Test
+    public void myRepeatersInSearch() {
+        Repeaters.mine.clear();
+        Repeater r = new Repeater();
+        r.mine = true;
+        r.id = "1";
+        r.call = "MYRPT";
+        r.outHz = 147_000_000L;
+        r.offHz = 600_000L;
+        r.lat = 33.15;
+        r.lon = -117.15;
+        Repeater noLoc = new Repeater();
+        noLoc.mine = true;
+        noLoc.id = "2";
+        noLoc.outHz = 146_520_000L;
+        noLoc.lat = Double.NaN;
+        noLoc.lon = Double.NaN;
+        Repeaters.mine.add(r);
+        Repeaters.mine.add(noLoc);
+        List<Repeater> res = Repeaters.search(false, new HashSet<>(Arrays.asList("2M")), true, 33.14, -117.16, 10, 50);
+        assertTrue(res.contains(r));
+        assertFalse(res.contains(noLoc));
+        assertEquals(r, Repeaters.byKey("M|1"));
+        assertEquals("no location", noLoc.place());
+        Repeaters.mine.clear();
     }
 
     @Test

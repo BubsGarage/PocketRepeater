@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.3.2 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.4.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
@@ -22,7 +22,11 @@
 
 ## GMRS
 
-HearHam has GMRS repeater lists for California, Oregon, Washington and Idaho. The UV-Pro is a ham radio and isn't certified for GMRS, so on a UV-Pro GMRS repeaters are written **receive only**. On a GMRS-Pro they're written normally (a GMRS license is still required).
+Switch the search to GMRS to find GMRS repeaters. HearHam has GMRS lists for California, Oregon and Idaho (its Washington file is currently a copy of Oregon's). CONFIG > GMRS receive only writes GMRS channels with transmit off, if you only want to listen.
+
+## My repeaters
+
+Add repeaters that aren't in the lists: call/name, output, offset, tones, town and an optional location. With a location they show up in searches; either way you can mark and push them.
 
 ## Building
 

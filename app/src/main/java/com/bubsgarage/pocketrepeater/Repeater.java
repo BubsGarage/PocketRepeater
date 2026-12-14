@@ -14,13 +14,20 @@ final class Repeater {
     double lat, lon;
     boolean fm = true;     // usable on an analog FM radio
     boolean gmrs;
+    boolean mine;          // typed in by the user
+    String id = "";        // for the user's own repeaters
 
     // filled in by a search
     double km;
     double bearing;
 
     String key() {
+        if (mine) return "M|" + id;
         return (gmrs ? "G|" : "H|") + call + "|" + outHz;
+    }
+
+    boolean hasLoc() {
+        return !Double.isNaN(lat) && !Double.isNaN(lon);
     }
 
     long txHz() {
@@ -56,7 +63,8 @@ final class Repeater {
 
     /** Where it is: the listed town, or its grid square if the list has no town. */
     String place() {
-        return city.trim().isEmpty() ? Geo.grid(lat, lon) : city.trim();
+        if (!city.trim().isEmpty()) return city.trim();
+        return hasLoc() ? Geo.grid(lat, lon) : "no location";
     }
 
     /** True if a name fits the radio: 1-10 plain characters (letters, numbers, symbols, spaces). */
