@@ -1,0 +1,182 @@
+package com.bubsgarage.pocketrepeater;
+
+/**
+ * Benshi radio command protocol (BTECH UV-Pro / UV-50PRO / GMRS-Pro, Vero VR-N76 / VR-N7600, Radioddity GA-5WB).
+ *
+ * Message layout (MSB first):
+ *   command_group 16 bits (2 = basic, 10 = extended)
+ *   is_reply      1 bit
+ *   command       15 bits
+ *   body          rest
+ *
+ * Over BLE each message goes out as-is. Over Bluetooth Classic (RFCOMM) it is wrapped in a GAIA frame:
+ *   ff 01 flags len  + message (len = message length - 4) [+ checksum if flags&1]
+ *
+ * Protocol reverse-engineered by Kyle Husmann's benlink project (Apache-2.0).
+ */
+final class Proto {
+    private Proto() {}
+
+    static final int GROUP_BASIC = 2;
+
+    static final int CMD_GET_DEV_INFO = 4;
+    static final int CMD_EVENT_NOTIFICATION = 9;
+    static final int CMD_READ_SETTINGS = 10;
+    static final int CMD_READ_RF_CH = 13;
+    static final int CMD_WRITE_RF_CH = 14;
+    static final int CMD_GET_HT_STATUS = 20;
+
+    // reply status codes
+    static final int OK = 0;
+    static final String[] STATUS_NAMES = {
+            "SUCCESS", "NOT_SUPPORTED", "NOT_AUTHENTICATED", "INSUFFICIENT_RESOURCES",
+            "AUTHENTICATING", "INVALID_PARAMETER", "INCORRECT_STATE", "IN_PROGRESS"
+    };
+
+    static String statusName(int s) {
+        return s >= 0 && s < STATUS_NAMES.length ? STATUS_NAMES[s] : "STATUS_" + s;
+    }
+
+    static final class Msg {
+        final int group;
+        final boolean reply;
+        final int command;
+        final byte[] body;
+
+        Msg(int group, boolean reply, int command, byte[] body) {
+            this.group = group;
+            this.reply = reply;
+            this.command = command;
+            this.body = body;
+        }
+
+        /** First body byte of a reply is the status. -1 if there is no body. */
+        int status() {
+            return body.length > 0 ? body[0] & 0xFF : -1;
+        }
+    }
+
+    static byte[] encode(int command, byte[] body) {
+        Bits.Writer w = new Bits.Writer();
+        w.write(GROUP_BASIC, 16).bool(false).write(command, 15).bytes(body);
+        return w.toBytes();
+    }
+
+    static Msg decode(byte[] b) {
+        if (b == null || b.length < 4) return null;
+        Bits.Reader r = new Bits.Reader(b);
+        int group = r.read(16);
+        boolean reply = r.bool();
+        int cmd = r.read(15);
+        byte[] body = new byte[b.length - 4];
+        System.arraycopy(b, 4, body, 0, body.length);
+        return new Msg(group, reply, cmd, body);
+    }
+
+    // --- requests ---
+
+    static byte[] getDevInfo() {
+        return encode(CMD_GET_DEV_INFO, new byte[]{3});
+    }
+
+    static byte[] getHtStatus() {
+        return encode(CMD_GET_HT_STATUS, new byte[0]);
+    }
+
+    static byte[] readRfCh(int channelId) {
+        return encode(CMD_READ_RF_CH, new byte[]{(byte) channelId});
+    }
+
+    static byte[] writeRfCh(Channel ch) {
+        return encode(CMD_WRITE_RF_CH, ch.encode());
+    }
+
+    // --- GAIA framing for RFCOMM (kept for a later Bluetooth Classic link) ---
+
+    static byte[] gaiaWrap(byte[] msg) {
+        byte[] out = new byte[msg.length + 4];
+        out[0] = (byte) 0xFF;
+        out[1] = 0x01;
+        out[2] = 0x00;
+        out[3] = (byte) (msg.length - 4);
+        System.arraycopy(msg, 0, out, 4, msg.length);
+        return out;
+    }
+
+    // --- replies ---
+
+    static final class DevInfo {
+        int vendorId, productId, hwVer, softVer;
+        boolean supportRadio, supportMediumPower, supportNoaa, gmrs, supportVfo, supportDmr;
+        int regionCount, channelCount, freqRangeCount;
+
+        static DevInfo decode(byte[] body) {
+            // body[0] is status
+            Bits.Reader r = new Bits.Reader(body, 1, body.length - 1);
+            DevInfo d = new DevInfo();
+            d.vendorId = r.read(8);
+            d.productId = r.read(16);
+            d.hwVer = r.read(8);
+            d.softVer = r.read(16);
+            d.supportRadio = r.bool();
+            d.supportMediumPower = r.bool();
+            r.bool(); // fixed_loc_speaker_vol
+            r.bool(); // not_support_soft_power_ctrl
+            r.bool(); // have_no_speaker
+            r.bool(); // have_hm_speaker
+            d.regionCount = r.read(6);
+            d.supportNoaa = r.bool();
+            d.gmrs = r.bool();
+            d.supportVfo = r.bool();
+            d.supportDmr = r.bool();
+            d.channelCount = r.read(8);
+            if (r.remainingBits() >= 4) d.freqRangeCount = r.read(4);
+            return d;
+        }
+
+        String softVersion() {
+            return (softVer >> 8) + "." + (softVer & 0xFF);
+        }
+
+        @Override
+        public String toString() {
+            return "vendor " + vendorId + "  product " + productId + "  hw " + hwVer + "  fw " + softVersion()
+                    + "\nchannels " + channelCount + "  groups " + regionCount
+                    + "  medium power " + (supportMediumPower ? "yes" : "no")
+                    + "  GMRS " + (gmrs ? "yes" : "no") + "  DMR " + (supportDmr ? "yes" : "no");
+        }
+    }
+
+    static final class HtStatus {
+        boolean powerOn, inTx, inRx, scanning;
+        int currentChannel;   // 0-based
+        int currentRegion = -1; // 0-based channel group, -1 if the radio doesn't say
+        boolean extended;
+
+        static HtStatus decode(byte[] body) {
+            Bits.Reader r = new Bits.Reader(body, 1, body.length - 1);
+            HtStatus s = new HtStatus();
+            s.powerOn = r.bool();
+            s.inTx = r.bool();
+            r.bool(); // is_sq
+            s.inRx = r.bool();
+            r.read(2); // double_channel
+            s.scanning = r.bool();
+            r.bool(); // is_radio
+            int chLower = r.read(4);
+            r.bool(); // gps locked
+            r.bool(); // hfp connected
+            r.bool(); // aoc connected
+            r.read(1);
+            s.currentChannel = chLower;
+            if (r.remainingBits() >= 16) {
+                s.extended = true;
+                r.read(4); // rssi
+                s.currentRegion = r.read(6);
+                int chUpper = r.read(4);
+                s.currentChannel = chLower | (chUpper << 4);
+            }
+            return s;
+        }
+    }
+}

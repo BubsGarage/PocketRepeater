@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  HRL shared resources for every Hamer Radio Labs phone app.
+  Goes in app/src/main/res/values/hrl_theme.xml and REPLACES hrl_colors.xml
+  (delete hrl_colors.xml, or the build stops on duplicate colour names).
+-->
+<resources>
+    <!-- background: pure black everywhere -->
+    <color name="hrl_black">#FF000000</color>
+    <!-- launcher-icon background behind the HRL badge -->
+    <color name="hrl_icon_bg">#FF141414</color>
+    <!-- system accent (cursor, text selection handles) -->
+    <color name="hrl_accent">#FFFFAF00</color>
+
+    <!-- HRL artwork colours (badge stripes and app-code colours on the icons) -->
+    <color name="hrl_art_red">#FFE8452C</color>     <!-- HF -->
+    <color name="hrl_art_orange">#FFF28C28</color>  <!-- 2TAK -->
+    <color name="hrl_art_yellow">#FFF5C518</color>  <!-- PP -->
+
+    <!--
+      HRL DOS look: pure black, no light flashes on launch.
+      Built on the plain Android theme, so it needs no extra library.
+      Use it as the parent of the app's own theme, e.g.
+        <style name="AppTheme" parent="Theme.HRL" />
+      APRS2TAK's theme uses Material3; leave its parent as-is and keep the same four items.
+    -->
+    <style name="Theme.HRL" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/hrl_black</item>
+        <item name="android:statusBarColor">@color/hrl_black</item>
+        <item name="android:navigationBarColor">@color/hrl_black</item>
+        <item name="android:colorAccent">@color/hrl_accent</item>
+    </style>
+</resources>
