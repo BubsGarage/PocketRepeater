@@ -172,7 +172,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private RadioLink link;
     private Repeater form;                            // repeater being added or edited
-    private boolean formOffsetSet;                    // user typed an offset (don't replace it with the standard one)
+    private boolean formOffsetSet;
+    private int formSlot = -1;                         // editor channel to fill once the form is saved                    // user typed an offset (don't replace it with the standard one)
     private BluetoothLeScanner scanner;
     private boolean scanning;
     private final Map<String, ScanResult> found = new LinkedHashMap<>();
@@ -1070,7 +1071,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
-                para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: move to, swap, rename, clear. "
+                para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: move, swap, rename, clear, or put one of My repeaters in it. "
                         + "Nothing changes on the radio until you write. * = changed.", DIM);
                 c.add(blank());
                 c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
@@ -1235,16 +1236,63 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (draft == null || i >= draft.size()) return;
         Channel ch = draft.get(i);
         String title = "CH " + (i + 1) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
-        String[] opts = {"Move to channel…", "Swap with channel…", "Rename…", "Clear (make empty)", "Undo changes to this slot"};
-        menuDialog(title, null, opts, -1, "CANCEL", which -> {
-            switch (which) {
-                case 0: askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)); break;
-                case 1: askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)); break;
-                case 2: renameChannel(i); break;
-                case 3: clearChannel(i); break;
-                default: undoSlot(i); break;
-            }
+        List<String> opts = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        if (ch.isEmpty()) {
+            opts.add("Put one of My repeaters here…");
+            acts.add(() -> pickMine(i));
+            opts.add("Type in a new repeater here…");
+            acts.add(() -> openForm(null, i));
+        }
+        opts.add("Move to channel…");
+        acts.add(() -> askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)));
+        opts.add("Swap with channel…");
+        acts.add(() -> askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)));
+        if (!ch.isEmpty()) {
+            opts.add("Rename…");
+            acts.add(() -> renameChannel(i));
+            opts.add("Replace with one of My repeaters…");
+            acts.add(() -> pickMine(i));
+            opts.add("Clear (make empty)");
+            acts.add(() -> clearChannel(i));
+        }
+        opts.add("Undo changes to this slot");
+        acts.add(() -> undoSlot(i));
+        menuDialog(title, null, opts.toArray(new String[0]), -1, "CANCEL", which -> acts.get(which).run());
+    }
+
+    /** Lists My repeaters; the one picked goes into channel slot i of the draft. */
+    private void pickMine(int i) {
+        List<Repeater> list;
+        synchronized (Repeaters.mine) {
+            list = new ArrayList<>(Repeaters.mine);
+        }
+        if (list.isEmpty()) {
+            menuDialog("MY REPEATERS", "You haven't added any yet. Type one in now and it goes into CH " + (i + 1) + ".",
+                    new String[]{"Type in a new repeater…"}, -1, "CANCEL", w -> openForm(null, i));
+            return;
+        }
+        String[] items = new String[list.size() + 1];
+        for (int k = 0; k < list.size(); k++) {
+            Repeater r = list.get(k);
+            items[k] = pad(fit(nameFor(r), 10), 10) + " " + r.freq() + (r.tone().isEmpty() ? "" : " " + r.tone());
+        }
+        items[list.size()] = "+ Type in a new one…";
+        menuDialog("PUT IN CH " + (i + 1), "Pick one of your repeaters.", items, -1, "CANCEL", w -> {
+            if (w == list.size()) openForm(null, i);
+            else placeRepeater(i, list.get(w));
         });
+    }
+
+    /** Programs draft slot i with repeater r (name, power and tone squelch as for pushing). */
+    private void placeRepeater(int i, Repeater r) {
+        if (draft == null || i < 0 || i >= draft.size()) return;
+        Channel ch = draft.get(i);
+        ch.program(r, nameFor(r), prefs.getString(KEY_POWER, "H"), prefs.getBoolean(KEY_TSQL, false), rxOnlyFor(r));
+        ch.id = i;
+        lastMoved = i;
+        render(false);
+        showMessage(nameFor(r) + " goes in CH " + (i + 1) + " when you write", HOT);
     }
 
     private void renameChannel(int i) {
@@ -2276,6 +2324,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     /** Opens the add/edit form on a copy, so Cancel leaves the saved one alone. */
     private void openForm(Repeater r) {
+        openForm(r, -1);
+    }
+
+    /** slot >= 0: after saving, the new repeater also goes into that channel of the editor. */
+    private void openForm(Repeater r, int slot) {
+        formSlot = slot;
         Repeater f = new Repeater();
         f.mine = true;
         f.mode = "FM";
@@ -2311,7 +2365,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return;
         }
         boolean existing = !f.id.isEmpty();
-        pageHeader(rows, imgs, existing ? "EDIT REPEATER" : "ADD REPEATER", "Tap a line to fill it in");
+        pageHeader(rows, imgs, existing ? "EDIT REPEATER" : "ADD REPEATER",
+                formSlot >= 0 ? "Saved to My repeaters + CH " + (formSlot + 1) : "Tap a line to fill it in");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         c.add(formRow("Call / name", f.call.isEmpty() ? "tap to set" : f.call, f.call.isEmpty() ? DIM : HOT, () ->
@@ -2377,6 +2432,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         })));
         c.add(button("Cancel", DIM, () -> {
             form = null;
+            formSlot = -1;
             onBackPressed();
         }));
         c.add(blank());
@@ -2465,14 +2521,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             Repeaters.mine.add(f);
         }
         saveMine();
-        if (isNew) {      // new ones start marked, ready to push
+        int slot = formSlot;
+        formSlot = -1;
+        boolean intoSlot = slot >= 0 && draft != null && slot < draft.size();
+        if (isNew && !intoSlot) {      // new ones start marked, ready to push
             Set<String> m = marks();
             m.add(f.key());
             prefs.edit().putStringSet(KEY_MARKS, m).apply();
         }
         form = null;
         onBackPressed();
-        showMessage("Saved " + f.call + (isNew ? " · marked for pushing" : ""), STN);
+        if (intoSlot) placeRepeater(slot, f);
+        else showMessage("Saved " + f.call + (isNew ? " · marked for pushing" : ""), STN);
     }
 
     // ================================================================ lists
