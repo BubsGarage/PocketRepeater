@@ -104,6 +104,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     static final String KEY_FMONLY = "fmOnly";
     static final String KEY_LOC_LAT = "locLat", KEY_LOC_LON = "locLon", KEY_LOC_LABEL = "locLabel";
     static final String KEY_MARKS = "marks";
+    static final String KEY_TRIP_FROM = "tripFrom", KEY_TRIP_VIA = "tripVia", KEY_TRIP_TO = "tripTo";
+    static final String KEY_TRIP_REACH = "tripReach", KEY_TRIP_MAX = "tripMax", KEY_TRIP_ROADS = "tripRoads";
+    static final String KEY_TRIP_ORDER = "tripOrder";    // keys of the marked trip repeaters, in driving order
     static final String KEY_START = "startCh";
     static final String KEY_GMRS_RX = "gmrsRxOnly";     // optional: write GMRS channels with transmit off
 
@@ -203,6 +206,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private final StringBuilder log = new StringBuilder();
     private SharedPreferences names;                   // repeater key -> channel name the user picked
+    private volatile TripPlanner.Plan trip;             // the last trip plan (kept until the app closes)
+    private volatile boolean tripBusy;
+    private static final int[] TRIP_REACH = {10, 15, 20, 25, 30};
+    private static final int[] TRIP_MAX = {5, 10, 15, 20, 30};
 
     // ================================================================ lifecycle
 
@@ -358,6 +365,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "loc": buildLocation(rows, imgs); break;
             case "bands": buildBands(rows, imgs); break;
             case "results": buildResults(rows, imgs); break;
+            case "trip": buildTrip(rows, imgs); break;
             case "marked": buildMarked(rows, imgs); break;
             case "push": buildPush(rows, imgs); break;
             case "pickstart": buildPickStart(rows, imgs); break;
@@ -606,9 +614,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             render(false);
         }));
         fr.add(item(sF, 6, "Search", SEC0, "[GO]", HOT, c -> search()));
-        fr.add(item(sF, 7, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
-        fr.add(item(sF, 8, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
-        fr.add(item(sF, 9, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        TripPlanner.Plan tp = trip;
+        fr.add(item(sF, 7, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
+                HOT, c -> go("trip")));
+        fr.add(item(sF, 8, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
+        fr.add(item(sF, 9, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 10, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
         // [L] LISTS
@@ -660,8 +671,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         // [H] HELP
         List<TermView.Row> hl = new ArrayList<>();
         hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
-        hl.add(item(sH, 2, "GMRS repeaters", SEC0, null, HOT, c -> go("help:gmrs")));
-        hl.add(item(sH, 3, "About & credits", SEC0, null, HOT, c -> go("help:about")));
+        hl.add(item(sH, 2, "Trip planner", SEC0, null, HOT, c -> go("help:trip")));
+        hl.add(item(sH, 3, "GMRS repeaters", SEC0, null, HOT, c -> go("help:gmrs")));
+        hl.add(item(sH, 4, "About & credits", SEC0, null, HOT, c -> go("help:about")));
         section(rows, sH, 'H', "HELP", hl);
         rows.add(new TermView.Row());
     }
@@ -2106,8 +2118,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             }
             out.add(r);
         }
-        Collections.sort(out, (a, b) -> Double.compare(a.km, b.km));
+        List<String> order = tripOrder();
+        Collections.sort(out, (a, b) -> {
+            int ia = order.indexOf(a.key()), ib = order.indexOf(b.key());
+            if (ia < 0) ia = Integer.MAX_VALUE;
+            if (ib < 0) ib = Integer.MAX_VALUE;
+            return ia != ib ? Integer.compare(ia, ib) : Double.compare(a.km, b.km);
+        });
         return out;
+    }
+
+    private List<String> tripOrder() {
+        String t = prefs.getString(KEY_TRIP_ORDER, "");
+        return t.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(t.split("\n")));
     }
 
     private void buildMarked(List<TermView.Row> rows, List<TermView.Img> imgs) {
@@ -2480,9 +2503,287 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         handler.post(() -> {
             Set<String> m = marks();
             m.removeAll(keys);
-            prefs.edit().putStringSet(KEY_MARKS, m).apply();
+            SharedPreferences.Editor e = prefs.edit().putStringSet(KEY_MARKS, m);
+            if (m.isEmpty()) e.remove(KEY_TRIP_ORDER);
+            e.apply();
             render(false);
         });
+    }
+
+    // ================================================================ trip planner
+
+    private boolean tripOnline() {
+        return prefs.getBoolean(KEY_TRIP_ROADS, true);
+    }
+
+    private int tripReach() {
+        return prefs.getInt(KEY_TRIP_REACH, 20);
+    }
+
+    private int tripMax() {
+        return prefs.getInt(KEY_TRIP_MAX, 20);
+    }
+
+    private static int nextIn(int[] list, int cur) {
+        for (int i = 0; i < list.length; i++) if (list[i] == cur) return list[(i + 1) % list.length];
+        return list[0];
+    }
+
+    private String miText(double mi) {
+        return dist(mi * Geo.KM_PER_MI);
+    }
+
+    private TermView.Row tripField(String label, String value, int tok, Runnable tap) {
+        TermView.Row r = new TermView.Row().add(pad(label, 8), SEC0).add(fit(value, W - 8), tok, false);
+        r.tap = col -> tap.run();
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private void editTripStop(String key, String title, String info) {
+        textDialog(title, info, prefs.getString(key, ""), false, v -> {
+            prefs.edit().putString(key, v.trim()).apply();
+            render(false);
+            return true;
+        });
+    }
+
+    private void buildTrip(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "TRIP PLANNER", "Repeaters along a drive");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        String from = prefs.getString(KEY_TRIP_FROM, ""), via = prefs.getString(KEY_TRIP_VIA, ""), to = prefs.getString(KEY_TRIP_TO, "");
+        c.add(tripField("FROM", from.isEmpty() ? (hasLoc() ? "here: " + locLabel() : "set a location or type one") : from,
+                from.isEmpty() && !hasLoc() ? ALERT : HOT,
+                () -> editTripStop(KEY_TRIP_FROM, "FROM", "A town, grid square or lat/lon. Blank starts at your search location.")));
+        c.add(tripField("VIA", via.isEmpty() ? "(none)" : via, via.isEmpty() ? DIM : HOT,
+                () -> editTripStop(KEY_TRIP_VIA, "VIA", "A stop on the way (optional). Blank for none.")));
+        c.add(tripField("TO", to.isEmpty() ? "tap to set" : to, to.isEmpty() ? ALERT : HOT,
+                () -> editTripStop(KEY_TRIP_TO, "TO", "Where you're driving: a town, grid square or lat/lon.")));
+        c.add(blank());
+        c.add(tripField("BANDS", tripBands().isEmpty() ? "none: pick 2M, 220 or 70CM" : bandsText(), tripBands().isEmpty() ? ALERT : SUB,
+                () -> go("bands")));
+        c.add(tripField("REACH", miText(tripReach()) + " on 2M", SUB, () -> {
+            prefs.edit().putInt(KEY_TRIP_REACH, nextIn(TRIP_REACH, tripReach())).apply();
+            render(false);
+        }));
+        int free = freeSlots();
+        c.add(tripField("ADD", "at most " + tripMax() + " new" + (free >= 0 ? " (" + free + " empty ch)" : ""), SUB, () -> {
+            prefs.edit().putInt(KEY_TRIP_MAX, nextIn(TRIP_MAX, tripMax())).apply();
+            render(false);
+        }));
+        c.add(tripField("ROADS", tripOnline() ? "ONLINE: real roads, needs internet" : "STRAIGHT: offline, straight lines",
+                tripOnline() ? HOT : SUB, () -> {
+                    prefs.edit().putBoolean(KEY_TRIP_ROADS, !tripOnline()).apply();
+                    render(false);
+                }));
+        c.add(blank());
+        c.add(button(tripBusy ? "Planning..." : "Plan the trip", tripBusy ? DIM : HOT, this::planTrip));
+        if (channels.isEmpty()) para(c, "Tip: read the radio first so the plan counts what's already in it.", DIM);
+
+        TripPlanner.Plan p = trip;
+        if (p != null && !tripBusy) {
+            c.add(blank());
+            c.add(new TermView.Row().add(fit("─── " + p.from + " → " + p.to + " ", W), HOT, true).noPress());
+            TripPlanner.Route rt = p.route;
+            int mins = (int) Math.round(rt.minutes);
+            c.add(text(miText(p.total) + "  ·  " + (mins >= 60 ? mins / 60 + "h " + mins % 60 + "m" : mins + " min")
+                    + (rt.straight ? "  ·  straight lines" : ""), SUB));
+            if (!rt.straight && !rt.via.isEmpty()) c.add(text("via " + String.join(", ", rt.via), SUB));
+            if (!rt.straight) c.add(text("Route: OSRM · map data © OpenStreetMap contributors", DIM));
+            c.add(text(p.inRadioCount() + " already in the radio  ·  " + p.newCount() + " new"
+                    + (p.newCount() >= p.cap ? " (limit)" : ""), p.newCount() > 0 ? STN : SUB));
+            for (Map.Entry<String, Integer> e : p.skipped.entrySet()) c.add(text("skipped " + e.getValue() + " " + e.getKey(), DIM));
+            int shown = 0;
+            for (TripPlanner.Gap g : p.gaps) {
+                if (g.b - g.a < 4 || shown >= 6) continue;
+                shown++;
+                c.add(text("! " + g.band + (g.none ? " nothing listed " : " not covered ") + "mile " + Math.round(g.a) + "-" + Math.round(g.b), ALERT));
+            }
+            c.add(blank());
+            if (p.picks.isEmpty()) {
+                para(c, "No repeaters found along this route on " + bandsText() + ". Try a longer reach or other bands.", DIM);
+            } else {
+                para(c, "In driving order. Tap a new one to leave it out.", DIM);
+                for (TripPlanner.Pick pk : p.picks) addTripRows(c, pk);
+                c.add(blank());
+                int k = p.keptCount();
+                c.add(button("Mark " + k + " new and push", k > 0 ? HOT : DIM, () -> markTrip(true)));
+                c.add(button("Mark " + k + " new only", k > 0 ? SEC0 : DIM, () -> markTrip(false)));
+                para(c, "Coverage is a guess from distance, not terrain.", DIM);
+            }
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void addTripRows(List<TermView.Row> c, TripPlanner.Pick pk) {
+        Repeater r = pk.r;
+        boolean on = pk.inRadio || pk.keep;
+        int tok = pk.inRadio ? SUB : pk.keep ? HOT : DIM;
+        String mark = pk.inRadio ? "[=]" : pk.keep ? "[+]" : "[ ]";
+        TermView.Row a = new TermView.Row().add(mark + " ", tok).add(pad(String.valueOf(Math.round(pk.at)), 4), SEC0)
+                .add(pad(pk.name, 11), tok, on).add(fit(r.freq() + " " + r.offset(), W - 19), on ? SEC0 : DIM, false);
+        String where = (pk.inRadio ? "IN RADIO CH " + pk.channel + " · " : "") + r.call + " " + r.place()
+                + " · " + miText(pk.dmin) + " off" + (pk.also.isEmpty() ? "" : " +" + pk.also.size());
+        TermView.Row b = new TermView.Row().add("        ", SUB).add(fit(where, W - 8), on ? SUB : DIM, false);
+        TermView.Tap t = col -> {
+            if (pk.inRadio) {
+                showMessage(r.call + " is already in channel " + pk.channel, DIM);
+                return;
+            }
+            pk.keep = !pk.keep;
+            render(false);
+        };
+        a.tap = t;
+        b.tap = t;
+        a.pressTok = SEC0;
+        b.pressTok = SEC0;
+        c.add(a);
+        c.add(b);
+    }
+
+    /** Ham bands the planner covers (GMRS isn't planned). */
+    private Set<String> tripBands() {
+        Set<String> s = new HashSet<>();
+        for (String b : bands()) if (TripPlanner.bandScale(b) > 0) s.add(b);
+        return s;
+    }
+
+    /** Empty, unlocked channels in what was read; -1 if the radio hasn't been read. */
+    private int freeSlots() {
+        if (channels.isEmpty()) return -1;
+        int n = 0;
+        synchronized (channels) {
+            for (Channel ch : channels) if (ch.isEmpty() && !ch.fixedFreq) n++;
+        }
+        return n;
+    }
+
+    /** A town, grid square or lat/lon -> {lat, lon}. Online: OpenStreetMap first, then the repeater list. */
+    private double[] findPlace(String q, boolean online) throws Exception {
+        String t = q.trim();
+        double[] ll = Geo.gridToLatLon(t);
+        if (ll != null) return ll;
+        ll = Geo.parseLatLon(t);
+        if (ll != null) return ll;
+        if (online) {
+            try {
+                ll = TripNet.geocode(t);
+                if (ll != null) return ll;
+            } catch (Exception e) {
+                onLog("trip geocode " + t + ": " + e.getMessage());
+            }
+        }
+        String town = t.contains(",") ? t.substring(0, t.indexOf(',')) : t;
+        ll = Repeaters.cityCenter(town);
+        if (ll != null) return ll;
+        throw new Exception("couldn't find \"" + t + "\"" + (online ? "" : " in the repeater list (try ROADS ONLINE or a grid square)"));
+    }
+
+    private void planTrip() {
+        if (tripBusy) return;
+        String from = prefs.getString(KEY_TRIP_FROM, ""), via = prefs.getString(KEY_TRIP_VIA, ""), to = prefs.getString(KEY_TRIP_TO, "");
+        if (to.isEmpty()) {
+            showMessage("Set where you're going (TO)", ALERT);
+            return;
+        }
+        if (from.isEmpty() && !hasLoc()) {
+            showMessage("Set FROM, or a search location", ALERT);
+            return;
+        }
+        Set<String> bs = tripBands();
+        if (bs.isEmpty()) {
+            showMessage("Pick a ham band (2M, 220 or 70CM) in Bands", ALERT);
+            return;
+        }
+        if (Repeaters.ham.isEmpty() && Repeaters.mine.isEmpty()) {
+            showMessage("No repeater list loaded yet", ALERT);
+            return;
+        }
+        final boolean online = tripOnline();
+        final double hereLat = locLat(), hereLon = locLon();
+        final String hereLabel = locLabel();
+        final int reach = tripReach();
+        final int free = freeSlots();
+        final int max = free >= 0 ? Math.min(tripMax(), free) : tripMax();
+        final List<Channel> radio = new ArrayList<>();
+        synchronized (channels) {
+            radio.addAll(channels);
+        }
+        tripBusy = true;
+        showMessage("Planning " + (from.isEmpty() ? "here" : from) + " → " + to + "...", HOT);
+        render(false);
+        new Thread(() -> {
+            String err = null;
+            TripPlanner.Plan p = null;
+            try {
+                List<double[]> stops = new ArrayList<>();
+                stops.add(from.isEmpty() ? new double[]{hereLat, hereLon} : findPlace(from, online));
+                if (!via.isEmpty()) stops.add(findPlace(via, online));
+                stops.add(findPlace(to, online));
+                TripPlanner.Route rt = null;
+                if (online) {
+                    try {
+                        rt = TripNet.route(stops);
+                    } catch (Exception e) {
+                        onLog("trip route: " + e.getMessage() + " (using straight lines)");
+                        showMessage("No road route (" + e.getMessage() + "). Using straight lines.", ALERT);
+                    }
+                }
+                if (rt == null) rt = TripPlanner.straight(stops);
+                List<Repeater> pool = new ArrayList<>();
+                for (Repeater r : Repeaters.ham) if (fitFor(r) != FIT_NO) pool.add(r);
+                synchronized (Repeaters.mine) {
+                    for (Repeater r : Repeaters.mine) if (r.hasLoc() && fitFor(r) != FIT_NO) pool.add(r);
+                }
+                p = TripPlanner.plan(rt, pool, radio, bs, reach, Math.max(0, max), 2, 10, r -> {
+                    String n = names.getString(r.key(), "");
+                    return Repeater.validName(n) ? n.trim() : null;
+                });
+                p.from = from.isEmpty() ? hereLabel : from;
+                p.to = to;
+                p.via = via;
+                onLog(String.format(Locale.US, "trip %s -> %s: %.0f mi, %d in radio, %d new, %d gaps", p.from, p.to, p.total,
+                        p.inRadioCount(), p.newCount(), p.gaps.size()));
+            } catch (Exception e) {
+                err = e.getMessage();
+                onLog("trip: " + e);
+            }
+            final TripPlanner.Plan done = p;
+            final String fail = err;
+            runOnUiThread(() -> {
+                tripBusy = false;
+                if (done != null) trip = done;
+                if (fail != null) showMessage("Trip: " + fail, ALERT);
+                else showMessage(done.newCount() + " new repeaters along " + miText(done.total), STN);
+                render(false);
+            });
+        }).start();
+    }
+
+    /** Marks the kept new repeaters, names them, and remembers the driving order for the push. */
+    private void markTrip(boolean thenPush) {
+        TripPlanner.Plan p = trip;
+        if (p == null || p.keptCount() == 0) {
+            showMessage("Nothing new to mark", DIM);
+            return;
+        }
+        Set<String> m = marks();
+        List<String> order = new ArrayList<>();
+        SharedPreferences.Editor ne = names.edit();
+        for (TripPlanner.Pick pk : p.picks) {
+            if (pk.inRadio || !pk.keep) continue;
+            String k = pk.r.key();
+            m.add(k);
+            order.add(k);
+            if (!Repeater.validName(names.getString(k, ""))) ne.putString(k, pk.name);
+        }
+        ne.apply();
+        prefs.edit().putStringSet(KEY_MARKS, m).putString(KEY_TRIP_ORDER, String.join("\n", order)).apply();
+        showMessage("Marked " + order.size() + " trip repeaters, in driving order", HOT);
+        if (thenPush) go("push");
+        else render(false);
     }
 
     // ================================================================ my repeaters
@@ -3462,6 +3763,23 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private static String[] helpPage(String id) {
         switch (id) {
+            case "trip":
+                return new String[]{
+                        "# TRIP PLANNER",
+                        "Picks the repeaters you'll most likely reach along a drive, from Go Bag Command's planner.",
+                        "",
+                        "1. FROM, VIA, TO: a town, a grid square or lat/lon. Leave FROM blank to start at your search location.",
+                        "2. Bands come from FIND > Bands. REACH is how far a 2 m repeater carries; 70 cm and 220 count a bit less.",
+                        "3. Plan. It covers each stretch of road with two repeaters where it can, counts what's already in the radio, and adds the fewest new ones.",
+                        "4. Tap a new repeater to leave it out. Then Mark and push: they go in driving order, with names like PALOMAR 2M.",
+                        "",
+                        "- ROADS ONLINE follows the real roads (OpenStreetMap / OSRM) and finds towns anywhere. It needs internet while planning only.",
+                        "- ROADS STRAIGHT works offline: straight lines between your stops, and towns from the repeater list.",
+                        "- Read the radio first, so it knows what's already in the group and doesn't add those twice.",
+                        "- Gaps list stretches with nothing listed, and stretches the plan couldn't cover within the limit.",
+                        "",
+                        "! Coverage is a guess from straight-line distance, not terrain. Mountains block more than this knows.",
+                };
             case "gmrs":
                 return new String[]{
                         "# GMRS REPEATERS",

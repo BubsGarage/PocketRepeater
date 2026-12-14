@@ -328,6 +328,13 @@ final class Repeaters {
             this.s = s;
         }
 
+        /** Any JSON: objects are Maps, arrays Lists, numbers and booleans Strings, null null. */
+        static Object parse(String text) {
+            Json j = new Json(text);
+            j.ws();
+            return j.value();
+        }
+
         static List<Map<String, String>> records(String text) {
             Json j = new Json(text);
             j.ws();

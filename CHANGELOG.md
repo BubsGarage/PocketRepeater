@@ -1,3 +1,13 @@
+## PocketRepeater 1.1.0
+
+- New: Trip planner (FIND > Trip planner), from Go Bag Command. Give it FROM, an optional VIA and TO, and it picks the repeaters you'll most likely reach along the drive:
+  - covers each stretch of road with two repeaters where it can, counts what's already in the radio, and adds the fewest new ones (you set the limit)
+  - real roads when online (OpenStreetMap / OSRM, internet needed only while planning); straight lines and towns from the repeater list when offline
+  - lists them in driving order with the mile, how far off the road, and gaps with no coverage
+  - names them like PALOMAR 2M or ESCO 70, never repeating a name already in the radio; your own names win
+  - Mark and push: they fill the channels in driving order
+- Help: a Trip planner page
+
 ## PocketRepeater 1.0.0
 
 First public release.
