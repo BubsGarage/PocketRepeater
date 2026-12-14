@@ -166,6 +166,25 @@ public class ProtocolTest {
     }
 
     @Test
+    public void freqRanges() {
+        // HTCommander's worked example from a dual-band HT
+        byte[] body = Bits.fromHex("00 40 6C 40 88 80 88 00 AE 01 2C 02 26 81 90 02 08 40 00 00 00");
+        java.util.List<Proto.Band> b = Proto.parseFreqRange(body);
+        assertEquals(4, b.size());
+        assertEquals("108-136 AM RX", b.get(0).toString());
+        assertEquals("136-174 TX/RX", b.get(1).toString());
+        assertEquals("300-550 RX", b.get(2).toString());
+        assertEquals("400-520 TX/RX", b.get(3).toString());
+        assertTrue(b.get(1).has(146_520_000L));
+        assertFalse(b.get(1).has(222_000_000L));
+        // AP-2 / D9000 style, with a 200-200 entry that must be skipped
+        java.util.List<Proto.Band> c = Proto.parseFreqRange(Bits.fromHex("00 80 88 00 AE 00 C8 00 C8 81 90 01 E0 00 00 00 00"));
+        assertEquals(2, c.size());
+        assertEquals("400-480 TX/RX", c.get(1).toString());
+        assertEquals("00 02 00 27 00", Bits.hex(Proto.readFreqRange()));
+    }
+
+    @Test
     public void gaiaFrame() {
         assertEquals("ff 01 00 01 00 02 00 0d 05", Bits.hex(Proto.gaiaWrap(Proto.readRfCh(5))));
     }

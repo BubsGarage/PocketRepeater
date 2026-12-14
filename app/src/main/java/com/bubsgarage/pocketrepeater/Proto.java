@@ -25,6 +25,7 @@ final class Proto {
     static final int CMD_READ_RF_CH = 13;
     static final int CMD_WRITE_RF_CH = 14;
     static final int CMD_GET_HT_STATUS = 20;
+    static final int CMD_READ_FREQ_RANGE = 39;
     static final int CMD_WRITE_REGION_NAME = 59;
     static final int CMD_SET_REGION = 60;        // the radio does not reply to this one
     static final int CMD_READ_REGION_NAME = 73;
@@ -93,6 +94,50 @@ final class Proto {
 
     static byte[] writeRfCh(Channel ch) {
         return encode(CMD_WRITE_RF_CH, ch.encode());
+    }
+
+    // --- the radio's tunable bands (READ_FREQ_RANGE), as documented by HTCommander (Apache-2.0) ---
+
+    static byte[] readFreqRange() {
+        return encode(CMD_READ_FREQ_RANGE, new byte[]{0});
+    }
+
+    /** One band the radio reports: whole MHz edges and whether it can transmit there. */
+    static final class Band {
+        final int lowMhz, highMhz;
+        final int cap;          // 0 = FM receive, 1 = AM receive, 2 = FM transmit + receive
+
+        Band(int lowMhz, int highMhz, int cap) {
+            this.lowMhz = lowMhz;
+            this.highMhz = highMhz;
+            this.cap = cap;
+        }
+
+        boolean has(long hz) {
+            return hz >= lowMhz * 1_000_000L && hz <= highMhz * 1_000_000L;
+        }
+
+        @Override
+        public String toString() {
+            return lowMhz + "-" + highMhz + (cap == 2 ? " TX/RX" : cap == 1 ? " AM RX" : " RX");
+        }
+    }
+
+    /**
+     * Reply body: status, then big-endian uint16 (low, high) pairs. Low 14 bits = whole MHz;
+     * the low edge's top 2 bits = capability. A zero edge ends the list; equal edges are skipped.
+     */
+    static java.util.List<Band> parseFreqRange(byte[] body) {
+        java.util.List<Band> out = new java.util.ArrayList<>();
+        for (int i = 1; i + 3 < body.length; i += 4) {
+            int lo = ((body[i] & 0xFF) << 8) | (body[i + 1] & 0xFF);
+            int hi = ((body[i + 2] & 0xFF) << 8) | (body[i + 3] & 0xFF);
+            int loMhz = lo & 0x3FFF, hiMhz = hi & 0x3FFF;
+            if (loMhz == 0 || hiMhz == 0) break;
+            if (loMhz == hiMhz) continue;
+            out.add(new Band(loMhz, hiMhz, (lo >> 14) & 3));
+        }
+        return out;
     }
 
     // --- channel groups ("regions"), as documented by HTCommander (Apache-2.0) ---

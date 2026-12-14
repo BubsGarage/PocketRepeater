@@ -37,13 +37,13 @@ gh repo create BubsGarage/PocketRepeater --public --source . --push
    ```
    ./gradlew assembleRelease
    ~/Android/Sdk/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
-   cp app/build/outputs/apk/release/app-release.apk PocketRepeater-0.5.0.apk
+   cp app/build/outputs/apk/release/app-release.apk PocketRepeater-1.0.0.apk
    ```
 5. Commit, tag and publish (one APK per release, named `PocketRepeater-<version>.apk`):
    ```
-   git add -A && git commit -m "PocketRepeater 0.5.0"
-   git tag v0.5.0 && git push && git push --tags
-   gh release create v0.5.0 PocketRepeater-0.5.0.apk --title "PocketRepeater 0.5.0" --notes-file CHANGELOG.md
+   git add -A && git commit -m "PocketRepeater 1.0.0"
+   git tag v1.0.0 && git push && git push --tags
+   gh release create v1.0.0 PocketRepeater-1.0.0.apk --title "PocketRepeater 1.0.0" --notes-file CHANGELOG.md
    ```
 
 ## Note on debug builds

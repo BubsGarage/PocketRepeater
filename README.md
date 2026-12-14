@@ -2,50 +2,64 @@
 
 # PocketRepeater
 
-**Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
+**Hamer Radio Labs** · Find repeaters and program them into your Bluetooth handheld from an Android phone. No cable, no computer, works offline.
 
-> Status: **0.5.6 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+<p>
+<img src="docs/screenshots/main-menu.png" width="240" alt="Main menu">
+<img src="docs/screenshots/push.png" width="240" alt="Pushing a repeater to the radio">
+<img src="docs/screenshots/channels.png" width="240" alt="The radio's channels">
+</p>
 
 ## What it does
 
-- **Connects to the radio** over Bluetooth LE (no cable, no computer), reads every channel in the current group and saves a dated backup
-- **Finds repeaters offline** from HearHam's list built into the phone
-  - Location: phone GPS, grid square, lat/lon, or a town from the list
-  - Ham bands (2M, 1.25M, 70CM) or **GMRS**, radius 5-200 mi/km, FM only
+- **Finds repeaters offline.** HearHam's list of 21,000+ repeaters is built in.
+  - Search near your phone's GPS, a grid square, lat/lon, or a town
+  - 2M, 1.25M and 70CM, or **GMRS** (California, Oregon, Idaho), with a radius and an FM-only switch
   - Nearest first, with distance, direction, offset and tone
-- **Mark** the repeaters you want, **name** them (up to 10 characters, or keep the callsign), then **push** them into the radio starting at any channel
-  - The radio is read and backed up again first, and every channel is read back to check it
-- **Channel groups**: switch the radio between its 6 groups and name them, and pick the group before pushing
-- **Rearrange** a group: move, swap, rename or clear channels, then write only what changed
-- **Restore** any backup, export backups as files
-- The HRL look: 44-column DOS screens, 15 themes, CRT scan lines
+- **Mark, name and push.** Tap repeaters to mark them, give them names up to 10 characters, look at the channel group, and pick where they go. PocketRepeater writes them over Bluetooth.
+  - It reads and backs up the radio first, then reads back every channel it writes to check it
+  - Repeaters are unmarked once they're in the radio
+- **Channel groups.** Switch the radio between its groups and name them.
+- **Rearrange.** Move channels with on-screen arrows; rename, swap, clear, or drop one of your own repeaters into an empty slot. Only changed channels are written.
+- **My repeaters.** Add repeaters that aren't in the list.
+- **Knows your radio.** Reads what the radio can tune, flags repeaters it can't use, writes receive-only where it can't transmit, skips channels the radio has locked, and warns when a listing's offset would transmit outside the ham bands.
+- **Backups and restore.** Every read saves a backup; restore puts the radio back exactly.
+- **In-app updates** from this page's releases.
+- The HRL look: 44-column DOS screens and 15 themes, starting on hot pink.
 
-## GMRS
+## Radios
 
-Switch the search to GMRS to find GMRS repeaters. HearHam has GMRS lists for California, Oregon and Idaho (its Washington file is currently a copy of Oregon's). CONFIG > GMRS receive only writes GMRS channels with transmit off, if you only want to listen.
+| Radio | Status |
+| --- | --- |
+| BTECH UV-Pro | Tested |
+| BTECH UV-50PRO, GMRS-Pro, GMRS-50PRO | Should work, untested |
+| Vero VR-N76, VR-N7500, VR-N7600 | Should work, untested |
+| Radioddity GA-5WB, other Benshi-based radios | Should work, untested |
 
-## My repeaters
+They all use the same Bluetooth protocol. If yours misbehaves, open **CONFIG > Log**, tap **Copy log** and open an issue with it.
 
-Add repeaters that aren't in the lists: call/name, output, offset, tones, town and an optional location. With a location they show up in searches; either way you can mark and push them.
+## Install
+
+Download `PocketRepeater-<version>.apk` from the [latest release](https://github.com/BubsGarage/PocketRepeater/releases/latest) and open it on the phone (Android 8 or newer). After that, **CONFIG > Updates** keeps it current.
+
+## Use it
+
+1. Close the BTECH (or Vero) app: only one app can talk to the radio at a time. Turn the radio's Bluetooth on.
+2. **RADIO > Connect radio**, scan, tap your radio. It reads every channel and saves a backup.
+3. **FIND > Location**, then **Search**. Tap repeaters to mark them.
+4. **Push marked to radio**: pick the group and start channel, rename if you like, **WRITE**.
 
 ## Building
 
 ```bash
-./tools/update-repeaters.sh   # downloads HearHam's lists into the app (needs internet)
+./tools/update-repeaters.sh   # downloads HearHam's lists into the app
 ./gradlew assembleDebug
 ```
 
-## Radios
-
-Built for the BTECH UV-Pro. The same protocol is used by the UV-50PRO, GMRS-Pro, GMRS-50PRO, Vero VR-N76 / VR-N7600 and Radioddity GA-5WB (untested).
+Releasing: see [RELEASING.md](RELEASING.md).
 
 ## Credits
 
-- Bluetooth protocol documented by Kyle Husmann's [benlink](https://github.com/khusmann/benlink) (Apache-2.0) and Ylian Saint-Hilaire's [HTCommander](https://github.com/Ylianst/HTCommander) (Apache-2.0, channel group commands)
-- Repeater data: [HearHam.com](https://hearham.com), offered free for use in apps
+PocketRepeater is MIT licensed. The Bluetooth protocol was documented by [benlink](https://github.com/khusmann/benlink) and [HTCommander](https://github.com/Ylianst/HTCommander) (both Apache-2.0); repeater data comes from [HearHam.com](https://hearham.com). Details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup.
-
-## Updates
-
-Once releases are on GitHub, CONFIG > Updates checks for a new version, downloads it in the app and installs it (a quiet check also runs once a day; it can be turned off). See RELEASING.md.
+Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup. You're responsible for transmitting only where your license allows.

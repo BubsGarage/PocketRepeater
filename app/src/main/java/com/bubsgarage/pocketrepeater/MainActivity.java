@@ -135,7 +135,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private static final int[] RADII = {5, 10, 25, 50, 100, 200};
     private static final int MAX_RESULTS = 200;
-    private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|BTECH|BENSHI).*");
+    private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI).*");
 
     private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4;
     private static final int COLS = TermView.COLS;
@@ -185,6 +185,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private volatile String busy = null;              // what the radio worker is doing, or null
     private int probeResult = -1;
     private volatile String[] groupNames = new String[0];
+    private volatile List<Proto.Band> radioBands = new ArrayList<>();   // what the radio can tune, empty = unknown
+    static final int FIT_OK = 0, FIT_RX_ONLY = 1, FIT_NO = 2;
 
     // channel editor: a working copy of the group, and the bytes it started from
     private List<Channel> draft = null;
@@ -520,7 +522,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         rows.add(new TermView.Row());
         imgs.add(new TermView.Img(Logos.badge(theme), 1, 1, 12, 6));
         rows.add(indent(14).add(" POCKETREPEATER ", HOT, true, true));
-        rows.add(indent(14).add("UV-Pro repeater programmer", SUB));
+        rows.add(indent(14).add("Bluetooth repeater programmer", SUB));
         rows.add(indent(14).add(utcClock(), HOT));
         rows.add(indent(14).add(localClock(), SUB));
         rows.add(modeLine(indent(14), 30));
@@ -571,7 +573,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         rd.add(item(sR, 2, "Read radio", SEC0, null, conn ? HOT : DIM, c -> readRadio()));
         rd.add(item(sR, 3, "Channels: view & rearrange", SEC0, "[" + channels.size() + "]", HOT, c -> go("chans")));
         int cg = curGroup();
-        rd.add(item(sR, 4, "Channel groups", SEC0, cg >= 0 ? "[" + fit(groupLabel(cg), 13) + "]" : "[" + groupNames.length + "]", HOT, c -> go("groups")));
+        rd.add(item(sR, 4, "Channel groups", SEC0, !hasGroups() ? "[NONE]" : cg >= 0 ? "[" + fit(groupLabel(cg), 13) + "]" : "[" + groupNames.length + "]",
+                hasGroups() ? HOT : DIM, c -> {
+                    if (hasGroups()) go("groups");
+                    else showMessage("This radio doesn't have channel groups", DIM);
+                }));
         rd.add(item(sR, 5, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
         rd.add(item(sR, 6, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
         rd.add(item(sR, 7, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
@@ -624,7 +630,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             prefs.edit().putString(KEY_UNITS, km() ? "mi" : "km").apply();
             render(false);
         }));
-        cf.add(item(sC, 4, "New channel power", SEC0, pw.equals("H") ? "HIGH" : pw.equals("M") ? "MEDIUM" : "LOW", SUB, c -> {
+        boolean noMed = devInfo != null && !devInfo.supportMediumPower;
+        cf.add(item(sC, 4, "New channel power", SEC0, pw.equals("H") ? "HIGH" : pw.equals("M") ? (noMed ? "MED→HIGH" : "MEDIUM") : "LOW", SUB, c -> {
             String p = prefs.getString(KEY_POWER, "H");
             prefs.edit().putString(KEY_POWER, p.equals("H") ? "M" : p.equals("M") ? "L" : "H").apply();
             render(false);
@@ -675,13 +682,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         rows.add(new TermView.Row());
     }
 
-    /** "UV-PRO  ·  [ CONNECTED ]  v0.2" — the state always shows, the version only if it fits. */
+    /** "UV-PRO  ·  [ CONNECTED ]  v1.0" (the radio's own name) — the state always shows, the version only if it fits. */
     private TermView.Row modeLine(TermView.Row r, int width) {
         boolean conn = connected();
         String badge = busy != null ? " BUSY " : conn ? " CONNECTED " : " NO RADIO ";
         String ver = "  v" + versionName();
-        String head = "UV-PRO  ·  ";
-        if (head.length() + badge.length() + ver.length() > width) head = "UV-PRO · ";
+        String rn = fit(radioName(), 10);
+        String head = rn + "  ·  ";
+        if (head.length() + badge.length() + ver.length() > width) head = rn + " · ";
         if (head.length() + badge.length() > width) head = "";
         r.add(head, SUB).add(badge, busy != null ? HOT : conn ? STN : DIM, true, true);
         if (head.length() + badge.length() + ver.length() <= width) r.add(ver, DIM);
@@ -731,7 +739,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     // ================================================================ radio: connect
 
     private void buildRadio(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        pageHeader(rows, imgs, "CONNECT RADIO", "Bluetooth link to the UV-Pro");
+        pageHeader(rows, imgs, "CONNECT RADIO", "Bluetooth link to the radio");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         if (connected()) {
@@ -739,8 +747,16 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             Proto.DevInfo d = devInfo;
             if (d != null) {
                 c.add(text("Firmware " + d.softVersion() + "  ·  " + d.channelCount + " ch  ·  " + d.regionCount + " groups", SUB));
-                c.add(text("GMRS radio: " + (d.gmrs ? "yes" : "no") + "  ·  DMR: " + (d.supportDmr ? "yes" : "no"), SUB));
+                c.add(text("GMRS radio: " + (d.gmrs ? "yes" : "no") + "  ·  DMR: " + (d.supportDmr ? "yes" : "no")
+                        + "  ·  medium power: " + (d.supportMediumPower ? "yes" : "no"), SUB));
             }
+            List<Proto.Band> bl = radioBands;
+            if (!bl.isEmpty()) {
+                StringBuilder sb = new StringBuilder("Tunes: ");
+                for (int k = 0; k < bl.size(); k++) sb.append(k > 0 ? ", " : "").append(bl.get(k));
+                para(c, sb.toString(), SUB);
+            }
+            if (!link.framingName().equals("standard")) c.add(text("Command format: " + link.framingName(), SUB));
             c.add(blank());
             c.add(button("Read radio again", HOT, this::readRadio));
             c.add(button("Radio channels", HOT, () -> go("chans")));
@@ -750,6 +766,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             para(c, "1. Close the BTECH app (one app at a time can talk to the radio).", SEC0);
             para(c, "2. Make sure the radio's Bluetooth is on.", SEC0);
             para(c, "3. Scan, then tap your radio. It reads the radio and saves a backup right away.", SEC0);
+            c.add(blank());
+            para(c, "Tested on the BTECH UV-Pro. Should also work (untested): UV-50PRO, GMRS-Pro, GMRS-50PRO, "
+                    + "Vero VR-N76 / VR-N7500 / VR-N7600, Radioddity GA-5WB and other radios that use the same "
+                    + "Bluetooth protocol. If yours misbehaves, send the log (CONFIG > Log).", DIM);
             c.add(blank());
             c.add(button(scanning ? "Scanning..." : "Scan for radios", HOT, this::findRadio));
             c.add(blank());
@@ -953,6 +973,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             onLog("device: " + devInfo.toString().replace('\n', ' '));
             m = link.request(Proto.getHtStatus(), 3000);
             htStatus = m != null && m.status() == Proto.OK ? Proto.HtStatus.decode(m.body) : null;
+            m = link.request(Proto.readFreqRange(), 2000);
+            if (m != null && m.status() == Proto.OK) {
+                List<Proto.Band> b = Proto.parseFreqRange(m.body);
+                if (!b.isEmpty()) radioBands = b;
+                onLog("bands: " + (b.isEmpty() ? "(none reported)" : b.toString()));
+            } else {
+                onLog("bands: radio didn't say");
+            }
 
             int count = channelCount();
             List<Channel> got = new ArrayList<>();
@@ -1068,7 +1096,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         } else {
             if (!editing) {
                 c.add(button("Rearrange / edit channels", HOT, this::startEdit));
-                c.add(button("Channel groups", SEC0, () -> go("groups")));
+                if (hasGroups()) c.add(button("Channel groups", SEC0, () -> go("groups")));
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
@@ -1128,6 +1156,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private static final int ARROW_UP = 31, ARROW_DOWN = 34;
 
     private TermView.Row editRow(Channel ch, int i, int size) {
+        if (ch.fixedFreq) {
+            TermView.Row r = new TermView.Row().add(" ", ALERT).add(String.format(Locale.US, "%02d ", ch.id + 1), DIM)
+                    .add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10) + " " + fit(Channel.mhz(ch.rxHz), 8) + " (locked)", DIM, false);
+            r.tap = col -> showMessage("CH " + (i + 1) + " is locked by the radio", DIM);
+            r.pressTok = DIM;
+            return r;
+        }
         boolean changed = changed(i);
         boolean sel = i == lastMoved;
         TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
@@ -1200,8 +1235,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         render(false);
     }
 
+    /** True if any channel from a to b (inclusive) is locked by the radio. */
+    private boolean lockedBetween(int a, int b) {
+        for (int k = Math.min(a, b); k <= Math.max(a, b); k++) if (draft.get(k).fixedFreq) return true;
+        return false;
+    }
+
     private void moveChannel(int from, int to, boolean quiet) {
         if (draft == null || to < 0 || to >= draft.size() || from == to) return;
+        if (lockedBetween(from, to)) {
+            showMessage("Can't move past a channel the radio has locked", ALERT);
+            return;
+        }
         Channel ch = draft.remove(from);
         draft.add(to, ch);
         lastMoved = to;
@@ -1211,6 +1256,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void swapChannels(int a, int b) {
         if (draft == null || b < 0 || b >= draft.size() || a == b) return;
+        if (draft.get(a).fixedFreq || draft.get(b).fixedFreq) {
+            showMessage("That channel is locked by the radio", ALERT);
+            return;
+        }
         Collections.swap(draft, a, b);
         lastMoved = b;
         renumber();
@@ -1289,7 +1338,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void placeRepeater(int i, Repeater r) {
         if (draft == null || i < 0 || i >= draft.size()) return;
         Channel ch = draft.get(i);
-        ch.program(r, nameFor(r), prefs.getString(KEY_POWER, "H"), prefs.getBoolean(KEY_TSQL, false), rxOnlyFor(r));
+        if (fitFor(r) == FIT_NO) {
+            showMessage(nameFor(r) + " " + r.freq() + " is outside what this radio can tune", ALERT);
+            return;
+        }
+        if (ch.fixedFreq) {
+            showMessage("CH " + (i + 1) + " is locked by the radio", ALERT);
+            return;
+        }
+        ch.program(r, nameFor(r), newPower(), prefs.getBoolean(KEY_TSQL, false), rxOnlyFor(r));
         ch.id = i;
         lastMoved = i;
         render(false);
@@ -1313,6 +1370,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void clearChannel(int i) {
+        if (draft.get(i).fixedFreq) {
+            showMessage("CH " + (i + 1) + " is locked by the radio", ALERT);
+            return;
+        }
         // Copy one of the radio's own empty slots if there is one, so it matches exactly.
         Channel empty = null;
         for (byte[] b : draftBase) {
@@ -1437,7 +1498,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         pageHeader(rows, imgs, "CHANNEL GROUPS", n > 0 ? "The radio's " + n + " groups of channels" : "Groups of channels on the radio");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
-        if (!connected() || di == null) {
+        if (di != null && di.regionCount == 0) {
+            para(c, "This radio doesn't have channel groups: all its channels are in one list.", DIM);
+        } else if (!connected() || di == null) {
             para(c, "Connect the radio to see its groups.", DIM);
             c.add(blank());
             c.add(button("Connect radio", HOT, () -> go("radio")));
@@ -1856,7 +1919,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         Set<String> on = bands();
-        String[] notes = {"144-148 MHz", "222-225 MHz (not on UV-Pro)", "420-450 MHz"};
+        String[] notes = {"144-148 MHz", "222-225 MHz (few handhelds)", "420-450 MHz"};
         for (int i = 0; i < Repeaters.HAM_BANDS.length; i++) {
             final String b = Repeaters.HAM_BANDS[i];
             boolean sel = on.contains(b);
@@ -1917,8 +1980,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         a.pressTok = SEC0;
         String where = r.hasLoc() && hasLoc() && !Double.isNaN(r.km) ? dist(r.km) + " " + Geo.compass(r.bearing) : r.mine ? "MINE" : "";
         String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
+        int fit = fitFor(r);
+        String flag = fit == FIT_NO ? "[NOT ON RADIO] " : txOutOfBand(r) ? "[! TX " + String.format(Locale.US, "%.3f", r.txHz() / 1e6) + "] "
+                : fit == FIT_RX_ONLY ? "[RX ONLY] " : "";
         TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
-                .add(fit(r.place() + extra, W - 14), r.fm ? SUB : ALERT, false);
+                .add(fit(flag + r.place() + extra, W - 14), r.fm && flag.isEmpty() ? SUB : ALERT, !flag.isEmpty());
         b.tap = tap;
         b.pressTok = SEC0;
         c.add(a);
@@ -2114,52 +2180,116 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private boolean rxOnlyFor(Repeater r) {
-        return r.band().equals("GMRS") && prefs.getBoolean(KEY_GMRS_RX, false);
+        return (r.band().equals("GMRS") && prefs.getBoolean(KEY_GMRS_RX, false)) || fitFor(r) == FIT_RX_ONLY;
+    }
+
+    /** Can the connected radio use this repeater? Unknown bands = assume yes. */
+    private int fitFor(Repeater r) {
+        List<Proto.Band> b = radioBands;
+        if (b.isEmpty()) return FIT_OK;
+        boolean rx = false, tx = false;
+        for (Proto.Band x : b) {
+            if (x.cap != 1 && x.has(r.outHz)) rx = true;
+            if (x.cap == 2 && x.has(r.txHz())) tx = true;
+        }
+        return !rx ? FIT_NO : tx ? FIT_OK : FIT_RX_ONLY;
+    }
+
+    /** A ham repeater whose transmit frequency lands outside the US amateur bands (usually a bad offset in the listing). */
+    static boolean txOutOfBand(Repeater r) {
+        if (r.band().equals("GMRS") || r.offHz == 0) return false;
+        double t = r.txHz() / 1e6;
+        double[][] ham = {{28, 29.7}, {50, 54}, {144, 148}, {219, 225}, {420, 450}, {902, 928}, {1240, 1300}};
+        for (double[] h : ham) if (t >= h[0] && t <= h[1]) return false;
+        return true;
+    }
+
+    /** CONFIG power, with MEDIUM turned into HIGH on radios that don't have medium. */
+    private String newPower() {
+        String p = prefs.getString(KEY_POWER, "H");
+        Proto.DevInfo d = devInfo;
+        return "M".equals(p) && d != null && !d.supportMediumPower ? "H" : p;
+    }
+
+    private boolean hasGroups() {
+        Proto.DevInfo d = devInfo;
+        return d == null || d.regionCount > 0;
+    }
+
+    /** The connected radio's own name (as it advertises itself), or "RADIO". */
+    private String radioName() {
+        String n = connected() ? link.deviceName : "";
+        n = n == null ? "" : n.trim().toUpperCase(Locale.US);
+        return n.isEmpty() || n.contains(":") ? "RADIO" : n;
+    }
+
+    /** Marked repeaters this radio can tune (receive at least), nearest first. */
+    private List<Repeater> usableMarked() {
+        List<Repeater> out = new ArrayList<>();
+        for (Repeater r : markedRepeaters()) if (fitFor(r) != FIT_NO) out.add(r);
+        return out;
+    }
+
+    /** Channel numbers (0-based) to fill, starting at start (1-based), skipping channels the radio has locked. */
+    private List<Integer> slotsFrom(int start, int want) {
+        List<Integer> out = new ArrayList<>();
+        for (Channel ch : channelsById()) {
+            if (out.size() >= want) break;
+            if (ch.id < start - 1 || ch.fixedFreq) continue;
+            out.add(ch.id);
+        }
+        return out;
     }
 
     private void buildPush(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        List<Repeater> list = markedRepeaters();
+        List<Repeater> all = markedRepeaters();
+        List<Repeater> list = usableMarked();
+        int cantUse = all.size() - list.size();
         pageHeader(rows, imgs, "PUSH TO RADIO", "Marked repeaters into channels");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         boolean conn = connected();
-        int count = channelCount();
         int start = startChannel();
-        int fits = Math.max(0, Math.min(list.size(), count - start + 1));
-        checkRow(c, "Radio", conn ? "connected" : "not connected", conn ? ST_OK : ST_FAIL);
+        List<Integer> slots = slotsFrom(start, list.size());
+        int fits = Math.min(list.size(), slots.size());
+        checkRow(c, "Radio", conn ? radioName() : "not connected", conn ? ST_OK : ST_FAIL);
         checkRow(c, "Channels read", channels.isEmpty() ? "no" : channels.size() + " ch", channels.isEmpty() ? ST_FAIL : ST_OK);
         checkRow(c, "Encoder check", encoderOk < 0 ? "not yet" : encoderOk + "/" + encoderTotal, encoderGood() ? ST_OK : ST_FAIL);
-        checkRow(c, "Marked", list.size() + " repeaters", list.isEmpty() ? ST_FAIL : ST_OK);
-        Proto.HtStatus hs = htStatus;
-        checkRow(c, "Channel group", curGroup() >= 0 ? groupLabel(curGroup()) : "unknown", curGroup() >= 0 ? ST_OK : ST_INFO);
+        checkRow(c, "Marked", all.size() + " repeaters", all.isEmpty() ? ST_FAIL : ST_OK);
+        if (hasGroups()) checkRow(c, "Channel group", curGroup() >= 0 ? groupLabel(curGroup()) : "unknown", curGroup() >= 0 ? ST_OK : ST_INFO);
         c.add(blank());
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
-        c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
+        if (hasGroups()) c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
         para(c, "Tap a channel below to rename it before writing.", DIM);
         c.add(button("Start at channel " + start + " (view group)", HOT, () -> {
             if (channels.isEmpty()) showMessage("Read the radio first", ALERT);
             else go("pickstart");
         }));
-        c.add(blank());
-        List<Channel> current;
-        synchronized (channels) {
-            current = new ArrayList<>(channels);
+        if (cantUse > 0) {
+            c.add(blank());
+            para(c, cantUse + " marked repeater" + (cantUse == 1 ? " is" : "s are") + " outside what this radio can tune, "
+                    + "so " + (cantUse == 1 ? "it's" : "they're") + " left out (and stay marked).", ALERT);
         }
-        boolean anyRxOnly = false;
+        c.add(blank());
+        List<Channel> current = channelsById();
+        boolean anyRxOnly = false, anyOob = false, skippedLocked = false;
         for (int i = 0; i < list.size(); i++) {
             Repeater r = list.get(i);
-            int ch = start + i;
-            if (ch > count) {
-                c.add(text("Won't fit: " + (list.size() - i) + " more (group has " + count + " ch)", ALERT));
+            if (i >= slots.size()) {
+                c.add(text("Won't fit: " + (list.size() - i) + " more (group has " + channelCount() + " ch)", ALERT));
                 break;
             }
+            int id = slots.get(i);
+            if (i > 0 && id != slots.get(i - 1) + 1) skippedLocked = true;
             String was = "";
-            for (Channel x : current) if (x.id == ch - 1) was = x.isEmpty() ? "empty" : x.name().isEmpty() ? Channel.mhz(x.rxHz) : x.name();
+            for (Channel x : current) if (x.id == id) was = x.isEmpty() ? "empty" : x.name().isEmpty() ? Channel.mhz(x.rxHz) : x.name();
             boolean rxo = rxOnlyFor(r);
+            boolean oob = txOutOfBand(r);
             anyRxOnly |= rxo;
+            anyOob |= oob;
             if (i > 0) c.add(blank());
             boolean custom = customName(r);
-            TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", ch), HOT)
+            TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", id + 1), HOT)
                     .add(pad(nameFor(r), 10) + " ", custom ? HOT : HrlTheme.sec(i), true)
                     .add(r.freq(), SEC0, false).add(rxo ? " RX" : "   ", ALERT, true)
                     .add(" [NAME]", DIM, false);
@@ -2172,15 +2302,17 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             lr.tap = col -> rename(r);
             lr.pressTok = SEC0;
             c.add(lr);
+            if (oob) c.add(new TermView.Row().add("      ! TX " + String.format(Locale.US, "%.3f", r.txHz() / 1e6)
+                    + " is outside the ham bands", ALERT, true).noPress());
             if (!was.isEmpty()) c.add(new TermView.Row().add("      was " + fit(was, W - 10), DIM, false).noPress());
         }
-        if (anyRxOnly) {
-            c.add(blank());
-            para(c, "RX = written receive only (CONFIG > GMRS receive only is on).", DIM);
-        }
+        if (anyRxOnly || anyOob || skippedLocked) c.add(blank());
+        if (anyRxOnly) para(c, "RX = written receive only (the radio can't transmit there, or CONFIG > GMRS receive only is on).", DIM);
+        if (skippedLocked) para(c, "Channels the radio has locked are skipped.", DIM);
+        if (anyOob) para(c, "! = the listing's offset puts transmit outside the ham bands. Check the repeater's real input before keying up.", ALERT);
         c.add(blank());
         boolean ready = conn && encoderGood() && !list.isEmpty() && fits > 0;
-        c.add(button(ready ? "WRITE " + fits + " CHANNELS" : "Not ready to write", ready ? HOT : DIM, () -> push(list, start, fits)));
+        c.add(button(ready ? "WRITE " + fits + " CHANNELS" : "Not ready to write", ready ? HOT : DIM, () -> push(list, slots, fits)));
         c.add(blank());
         para(c, "Before writing, the radio is read again and backed up. Each channel is read back to check it. "
                 + "Restore puts it all back. Once written, repeaters are unmarked so the next search starts fresh.", DIM);
@@ -2194,14 +2326,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
      */
     private void buildPickStart(List<TermView.Row> rows, List<TermView.Img> imgs) {
         int g = curGroup();
-        int n = markedRepeaters().size();
+        int n = usableMarked().size();
         int start = startChannel();
+        Set<Integer> taking = new HashSet<>(slotsFrom(start, n));
         pageHeader(rows, imgs, "PICK START CHANNEL", (g >= 0 ? groupLabel(g) : "This group") + " · " + n + " to place");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         List<Channel> list = channelsById();
         int firstEmpty = -1, emptyCount = 0;
-        for (Channel ch : list) if (ch.isEmpty()) {
+        for (Channel ch : list) if (ch.isEmpty() && !ch.fixedFreq) {
             if (firstEmpty < 0) firstEmpty = ch.id;
             emptyCount++;
         }
@@ -2218,8 +2351,16 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         int replaced = 0;
         for (Channel ch : list) {
             int num = ch.id + 1;
-            boolean inRange = n > 0 && num >= start && num < start + n;
+            boolean inRange = taking.contains(ch.id);
             if (inRange && !ch.isEmpty()) replaced++;
+            if (ch.fixedFreq) {
+                TermView.Row lk = new TermView.Row().add("   ", DIM).add(String.format(Locale.US, "%02d ", num), DIM)
+                        .add(pad(ch.name().isEmpty() ? Channel.mhz(ch.rxHz) : ch.name(), 10) + " (locked)", DIM, false);
+                lk.tap = col -> showMessage("CH " + num + " is locked by the radio and gets skipped", DIM);
+                lk.pressTok = DIM;
+                c.add(lk);
+                continue;
+            }
             String mark = !inRange ? "   " : ch.isEmpty() ? " » " : " ! ";
             TermView.Row r = new TermView.Row().add(mark, ch.isEmpty() ? STN : ALERT, true)
                     .add(String.format(Locale.US, "%02d ", num), inRange ? HOT : SEC0, inRange);
@@ -2236,7 +2377,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         c.add(blank());
         if (n > 0) {
-            int fits = Math.max(0, Math.min(n, list.size() - start + 1));
+            int fits = Math.min(n, taking.size());
             String sum = "Starting at CH " + start + ": " + fits + " of " + n + " fit"
                     + (replaced > 0 ? ", " + replaced + " channel" + (replaced == 1 ? "" : "s") + " replaced" : ", all into empty channels") + ".";
             para(c, sum, replaced > 0 ? ALERT : STN);
@@ -2269,16 +2410,21 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         });
     }
 
-    private void push(List<Repeater> list, int start, int n) {
+    private void push(List<Repeater> list, List<Integer> slots, int n) {
         if (!readyToWrite()) return;
         if (n <= 0 || list.isEmpty()) {
             showMessage("Nothing to write", ALERT);
             return;
         }
-        final String power = prefs.getString(KEY_POWER, "H");
+        final String power = newPower();
         final boolean tsql = prefs.getBoolean(KEY_TSQL, false);
-        confirm("Write " + n + " repeaters into channels " + start + "-" + (start + n - 1)
-                        + (curGroup() >= 0 ? " of " + groupLabel(curGroup()) : "") + "? Those channels are overwritten.",
+        final List<Integer> ids = new ArrayList<>(slots.subList(0, n));
+        int oob = 0;
+        for (int i = 0; i < n; i++) if (txOutOfBand(list.get(i))) oob++;
+        String range = "CH " + (ids.get(0) + 1) + (n > 1 ? "-" + (ids.get(n - 1) + 1) : "");
+        confirm("Write " + n + " repeater" + (n == 1 ? "" : "s") + " into " + range
+                        + (curGroup() >= 0 ? " of " + groupLabel(curGroup()) : "") + "? Those channels are overwritten."
+                        + (oob > 0 ? "\n\n" + oob + " of them transmit outside the ham bands (marked !)." : ""),
                 () -> worker.execute(() -> {
                     final int grp = curGroup();
                     try {
@@ -2295,7 +2441,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         final Set<String> written = new HashSet<>();
                         for (int i = 0; i < n; i++) {
                             Repeater r = list.get(i);
-                            int id = start - 1 + i;
+                            int id = ids.get(i);
                             Channel base = null;
                             synchronized (channels) {
                                 for (Channel x : channels) if (x.id == id) base = x.copy();
@@ -2304,19 +2450,21 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                                 showMessage("Channel " + (id + 1) + " wasn't read; stopped.", ALERT);
                                 return;
                             }
+                            if (base.fixedFreq) continue;          // locked by the radio
                             String nm = nameFor(r);
                             base.program(r, nm, power, tsql, rxOnlyFor(r));
                             setBusy("Writing CH " + (id + 1) + " " + nm + " (" + (i + 1) + "/" + n + ")...");
                             if (!writeAndVerify(base.encode())) {
                                 unmark(written);
-                                showMessage("Stopped at channel " + (id + 1) + ". The ones before it were written and unmarked. Check the log.", ALERT);
+                                showMessage("Stopped at channel " + (id + 1) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
+                                        + ". The ones before it were written and unmarked. Check the log.", ALERT);
                                 return;
                             }
                             written.add(r.key());
                         }
                         unmark(written);
                         int left = list.size() - n;
-                        showMessage("Wrote " + n + " channels and unmarked them" + (left > 0 ? " · " + left + " didn't fit, still marked" : "")
+                        showMessage("Wrote " + written.size() + " channels and unmarked them" + (left > 0 ? " · " + left + " didn't fit, still marked" : "")
                                 + ". Backup from before: " + (before != null ? backupWhen(before) : "?"), STN);
                     } catch (InterruptedException ignored) {
                     } finally {
@@ -2372,6 +2520,52 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         synchronized (Repeaters.mine) {
             Repeaters.mine.clear();
             Repeaters.mine.addAll(out);
+        }
+        importMine();
+    }
+
+    /**
+     * Moving to a new install: a my_repeaters.json copied into the app's import folder
+     * (Android/data/com.bubsgarage.pocketrepeater/files/import/) is merged in once, then deleted.
+     */
+    private void importMine() {
+        File in = new File(getExternalFilesDir("import"), "my_repeaters.json");
+        if (!in.exists()) return;
+        int added = 0;
+        try (InputStream is = new FileInputStream(in)) {
+            org.json.JSONArray arr = new org.json.JSONArray(Repeaters.readAll(is));
+            synchronized (Repeaters.mine) {
+                Set<String> ids = new HashSet<>();
+                for (Repeater r : Repeaters.mine) ids.add(r.id);
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.getJSONObject(i);
+                    String id = o.optString("id", "imp" + i);
+                    if (ids.contains(id)) continue;
+                    Repeater r = new Repeater();
+                    r.mine = true;
+                    r.id = id;
+                    r.call = o.optString("call", "");
+                    r.city = o.optString("city", "");
+                    r.mode = "FM";
+                    r.outHz = o.optLong("out_hz", 0);
+                    r.offHz = o.optLong("off_hz", 0);
+                    r.txTone = o.optInt("tx_tone", 0);
+                    r.rxTone = o.optInt("rx_tone", 0);
+                    r.lat = o.has("lat") ? o.optDouble("lat", Double.NaN) : Double.NaN;
+                    r.lon = o.has("lon") ? o.optDouble("lon", Double.NaN) : Double.NaN;
+                    if (r.outHz > 0) {
+                        Repeaters.mine.add(r);
+                        added++;
+                    }
+                }
+            }
+            saveMine();
+            //noinspection ResultOfMethodCallIgnored
+            in.delete();
+            onLog("imported " + added + " of My repeaters");
+            if (added > 0) showMessage("Imported " + added + " of My repeaters", STN);
+        } catch (Exception e) {
+            onLog("import my repeaters: " + e);
         }
     }
 
@@ -3301,6 +3495,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
                         "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
+                        "- Repeaters the radio can't tune are marked [NOT ON RADIO] and left out. Channels the radio has locked (like a GMRS radio's built-in channels) are skipped.",
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- The repeater lists are stored in the phone. Download fresh ones now and then.",
@@ -3359,7 +3554,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     // ---------------------------------------------------------------- theme picker
 
     private void buildThemes(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        pageHeader(rows, imgs, "COLOR THEME", "Pick a look. Default: dark orange");
+        pageHeader(rows, imgs, "COLOR THEME", "Pick a look. Default: hot pink");
         List<TermView.Row> c = new ArrayList<>();
         c.add(new TermView.Row());
         for (final HrlTheme t : HrlTheme.ALL) {

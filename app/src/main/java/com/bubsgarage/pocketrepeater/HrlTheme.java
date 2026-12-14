@@ -30,7 +30,7 @@ final class HrlTheme {
     static final int BLACK = 15;
 
     /** Theme a fresh install starts on. */
-    static final String DEFAULT = "dark orange";
+    static final String DEFAULT = "hot pink";   // PocketRepeater starts on hot pink (the other HRL apps use dark orange)
 
     /** SharedPreferences key every app saves the picked theme under. */
     static final String KEY_THEME = "theme";
