@@ -1,3 +1,7 @@
+## PocketRepeater 0.5.2
+
+- Channel editor: the "changed on the radio" check matches channels by number and re-reads a channel before deciding it changed; the message says what changed and the log shows the bytes
+
 ## PocketRepeater 0.5.1
 
 - Rearrange editor: tap an empty channel to put one of My repeaters in it, or type in a new one

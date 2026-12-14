@@ -1360,10 +1360,30 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     showMessage("The radio is on a different group now. Nothing written.", ALERT);
                     return;
                 }
-                List<Channel> now = channelsById();
+                // Make sure nobody changed the radio since editing started. Match channels by number
+                // (not list position), and re-read any slot that looks different before believing it.
+                Map<Integer, byte[]> now = new java.util.HashMap<>();
+                for (Channel ch : channelsById()) now.put(ch.id, ch.raw);
                 for (int i = 0; i < base.size(); i++) {
-                    if (i >= now.size() || !Arrays.equals(now.get(i).raw, base.get(i))) {
-                        showMessage("CH " + (i + 1) + " changed on the radio since you started editing. Nothing written.", ALERT);
+                    byte[] got = now.get(i);
+                    for (int tries = 0; tries < 2 && (got == null || !Arrays.equals(got, base.get(i))); tries++) {
+                        onLog("CH " + (i + 1) + " looked different, reading it again");
+                        setBusy("Checking CH " + (i + 1) + " again...");
+                        Proto.Msg m = link.request(Proto.readRfCh(i), 3000);
+                        if (m != null && m.status() == Proto.OK) got = Channel.decode(m.body, 1, m.body.length - 1).raw;
+                    }
+                    if (got == null || !Arrays.equals(got, base.get(i))) {
+                        Channel was = Channel.decode(base.get(i), 0, base.get(i).length);
+                        String wasTxt = was.isEmpty() ? "empty" : was.name() + " " + Channel.mhz(was.rxHz);
+                        String nowTxt = "unreadable";
+                        if (got != null) {
+                            Channel is = Channel.decode(got, 0, got.length);
+                            nowTxt = is.isEmpty() ? "empty" : is.name() + " " + Channel.mhz(is.rxHz);
+                        }
+                        onLog("CH " + (i + 1) + " differs from when editing started\n  then " + Bits.hex(base.get(i))
+                                + "\n  now  " + (got == null ? "(no answer)" : Bits.hex(got)));
+                        showMessage("CH " + (i + 1) + " on the radio changed since you started editing (was " + wasTxt
+                                + ", now " + nowTxt + "). Nothing written. Discard and start again. Details in the log.", ALERT);
                         return;
                     }
                 }
