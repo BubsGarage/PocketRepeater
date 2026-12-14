@@ -92,6 +92,8 @@ final class HrlTheme {
                 "#d7ff5f", "#afd700", "#afaf00", "#87af00", "#5f8700", "#afd700", "#87af00", "#afaf00", "#d7ff5f", "#afd787", "#5f5f00", "#5f8700", "#ff0000", "#ffffff", "#949494"),
         new HrlTheme("vaporwave", "90s pastel dream",
                 "#ffafff", "#ff87ff", "#d7afff", "#afafff", "#87ffff", "#ffafff", "#87ffff", "#d7afff", "#ffffff", "#d7d7ff", "#875f87", "#af87ff", "#ff0000", "#87ffd7", "#008787"),
+        new HrlTheme("hot pink", "neon bubblegum",
+                "#ffafd7", "#ff87d7", "#ff5fd7", "#ff00af", "#d70087", "#ff5fd7", "#ff5fd7", "#ff5fd7", "#ffd7ff", "#ff87d7", "#875f87", "#d70087", "#ffff5f", "#00ffff", "#008787"),
         new HrlTheme("commodore 64", "1982 home computer",
                 "#afd7ff", "#87d7ff", "#87afff", "#8787ff", "#875fff", "#87afff", "#afafff", "#8787ff", "#ffffff", "#afd7ff", "#5f5faf", "#5f5fff", "#ff0000", "#ffff00", "#af8700"),
     };

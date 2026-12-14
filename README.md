@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.4.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.4.1 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
@@ -18,7 +18,7 @@
 - **Channel groups**: switch the radio between its 6 groups and name them, and pick the group before pushing
 - **Rearrange** a group: move, swap, rename or clear channels, then write only what changed
 - **Restore** any backup, export backups as files
-- The HRL look: 44-column DOS screens, 14 themes, CRT scan lines
+- The HRL look: 44-column DOS screens, 15 themes, CRT scan lines
 
 ## GMRS
 
