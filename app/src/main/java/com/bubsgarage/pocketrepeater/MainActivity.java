@@ -152,6 +152,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private volatile File lastBackup;
     private volatile String busy = null;              // what the radio worker is doing, or null
     private int probeResult = -1;
+    private volatile String[] groupNames = new String[0];
+
+    // channel editor: a working copy of the group, and the bytes it started from
+    private List<Channel> draft = null;
+    private List<byte[]> draftBase = null;
 
     // repeater lists
     private volatile boolean listsLoading = false;
@@ -298,6 +303,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         switch (screen) {
             case "radio": buildRadio(rows, imgs); break;
             case "chans": buildChannels(rows, imgs); break;
+            case "groups": buildGroups(rows, imgs); break;
             case "restore": buildRestore(rows, imgs); break;
             case "loc": buildLocation(rows, imgs); break;
             case "bands": buildBands(rows, imgs); break;
@@ -482,8 +488,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         Proto.HtStatus hs = htStatus;
         Proto.DevInfo di = devInfo;
         if (di != null) {
-            String g = (hs != null && hs.currentRegion >= 0 ? "group " + (hs.currentRegion + 1) + " of " + di.regionCount : di.regionCount + " groups")
-                    + "  ·  " + channels.size() + " ch read";
+            String g = (hs != null && hs.currentRegion >= 0 ? groupLabel(hs.currentRegion) + " of " + di.regionCount : di.regionCount + " groups")
+                    + "  ·  " + channels.size() + " ch";
             st.add(label("GROUP").add(fit(g, W - 10), SEC0, false));
         } else {
             st.add(label("GROUP").add("not read yet", DIM));
@@ -505,10 +511,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<TermView.Row> rd = new ArrayList<>();
         rd.add(item(sR, 1, "Connect radio", SEC0, conn ? "[CONNECTED]" : "[OFF]", conn ? HOT : DIM, c -> go("radio")));
         rd.add(item(sR, 2, "Read radio", SEC0, null, conn ? HOT : DIM, c -> readRadio()));
-        rd.add(item(sR, 3, "Radio channels", SEC0, "[" + channels.size() + "]", HOT, c -> go("chans")));
-        rd.add(item(sR, 4, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
-        rd.add(item(sR, 5, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
-        rd.add(item(sR, 6, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
+        rd.add(item(sR, 3, "Channels: view & rearrange", SEC0, "[" + channels.size() + "]", HOT, c -> go("chans")));
+        int cg = curGroup();
+        rd.add(item(sR, 4, "Channel groups", SEC0, cg >= 0 ? "[" + fit(groupLabel(cg), 13) + "]" : "[" + groupNames.length + "]", HOT, c -> go("groups")));
+        rd.add(item(sR, 5, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
+        rd.add(item(sR, 6, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
+        rd.add(item(sR, 7, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
         section(rows, sR, 'R', "RADIO", rd);
 
         // [F] FIND REPEATERS
@@ -897,6 +905,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 channels.clear();
                 channels.addAll(got);
             }
+            String[] gn = new String[Math.max(0, devInfo.regionCount)];
+            for (int g = 0; g < gn.length; g++) {
+                setBusy("Reading group names " + (g + 1) + " of " + gn.length + "...");
+                m = link.request(Proto.readRegionName(g), 2000);
+                gn[g] = m != null && m.status() == Proto.OK ? Proto.regionName(m.body) : "";
+            }
+            groupNames = gn;
             encoderOk = ok;
             encoderTotal = got.size();
             String json = Backup.build(versionName(), link.deviceName, devInfo, htStatus, got);
@@ -945,25 +960,66 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     // ================================================================ radio: channels
 
-    private void buildChannels(List<TermView.Row> rows, List<TermView.Img> imgs) {
+    private int curGroup() {
         Proto.HtStatus hs = htStatus;
-        pageHeader(rows, imgs, "RADIO CHANNELS", hs != null && hs.currentRegion >= 0
-                ? "Channel group " + (hs.currentRegion + 1) + " as last read" : "As last read from the radio");
-        List<TermView.Row> c = new ArrayList<>();
-        c.add(blank());
+        return hs != null && hs.extended ? hs.currentRegion : -1;
+    }
+
+    /** "G2 HOME" or "G2". */
+    private String groupLabel(int g) {
+        String[] gn = groupNames;
+        String n = g >= 0 && g < gn.length && gn[g] != null ? gn[g].trim() : "";
+        return "G" + (g + 1) + (n.isEmpty() ? "" : " " + n);
+    }
+
+    private List<Channel> channelsById() {
         List<Channel> list;
         synchronized (channels) {
             list = new ArrayList<>(channels);
         }
+        Collections.sort(list, (x, y) -> x.id - y.id);
+        return list;
+    }
+
+    private void buildChannels(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        int g = curGroup();
+        boolean editing = draft != null;
+        pageHeader(rows, imgs, editing ? "EDIT CHANNELS" : "RADIO CHANNELS",
+                (g >= 0 ? groupLabel(g) : "Current group") + (editing ? " · not written yet" : " as last read"));
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        List<Channel> list = editing ? draft : channelsById();
         if (list.isEmpty()) {
             para(c, "Nothing read yet. Connect the radio and it reads every channel in the current group.", DIM);
             c.add(blank());
             c.add(button("Connect radio", HOT, () -> go("radio")));
         } else {
-            c.add(new TermView.Row().add("CH NAME       RX MHZ   OFFSET TONE", DIM).noPress());
+            if (!editing) {
+                c.add(button("Rearrange / edit channels", HOT, this::startEdit));
+                c.add(button("Channel groups", SEC0, () -> go("groups")));
+                c.add(button("Read radio again", SEC0, this::readRadio));
+            } else {
+                int n = changedCount();
+                para(c, "Tap a channel to move, swap, rename or clear it. Nothing changes on the radio until you write. * = changed.", DIM);
+                c.add(blank());
+                c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
+                        n > 0 ? HOT : DIM, this::writeEdits));
+                c.add(button("Discard changes", SEC0, () -> {
+                    if (changedCount() == 0) {
+                        endEdit();
+                        return;
+                    }
+                    confirm("Throw away your changes? The radio hasn't been touched.", this::endEdit);
+                }));
+            }
+            c.add(blank());
+            c.add(new TermView.Row().add("  CH NAME       RX MHZ   OFFSET TONE", DIM).noPress());
+            c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
             for (int i = 0; i < list.size(); i++) {
                 Channel ch = list.get(i);
-                TermView.Row r = new TermView.Row().add(String.format(Locale.US, "%02d ", ch.id + 1), HOT);
+                boolean changed = editing && changed(i);
+                TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
+                        .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
                 if (ch.isEmpty()) {
                     r.add("(empty)", DIM, false);
                 } else {
@@ -971,15 +1027,364 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     r.add(pad(ch.name(), 10) + " ", HrlTheme.sec(i), true)
                             .add(String.format(Locale.US, "%-8s %-6s %s", fit(Channel.mhz(ch.rxHz), 8),
                                     ch.txDisable ? "RXONLY" : ch.offset().equals("simplex") ? "simplx" : ch.offset(),
-                                    fit(tone, 9)), SEC0, false);
+                                    fit(tone, 8)), SEC0, false);
                 }
-                c.add(r.noPress());
+                if (editing) {
+                    final int idx = i;
+                    r.tap = col -> channelMenu(idx);
+                    r.pressTok = SEC0;
+                } else {
+                    r.noPress();
+                }
+                c.add(r);
             }
-            c.add(blank());
-            c.add(button("Read radio again", HOT, this::readRadio));
         }
         c.add(blank());
         frame(rows, c);
+    }
+
+    // ---------------------------------------------------------------- channel editor
+
+    private void startEdit() {
+        List<Channel> list = channelsById();
+        if (list.isEmpty()) {
+            showMessage("Read the radio first", ALERT);
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id != i) {
+                showMessage("Channel " + (i + 1) + " wasn't read. Read the radio again first.", ALERT);
+                return;
+            }
+        }
+        List<Channel> d = new ArrayList<>();
+        List<byte[]> base = new ArrayList<>();
+        for (Channel ch : list) {
+            d.add(ch.copy());
+            base.add(ch.raw.clone());
+        }
+        draft = d;
+        draftBase = base;
+        render(true);
+        showMessage("Editing. Tap a channel for options.", HOT);
+    }
+
+    private void endEdit() {
+        draft = null;
+        draftBase = null;
+        render(false);
+    }
+
+    private boolean changed(int i) {
+        return draft != null && draftBase != null && i < draftBase.size()
+                && !Arrays.equals(draft.get(i).encode(), draftBase.get(i));
+    }
+
+    private int changedCount() {
+        if (draft == null) return 0;
+        int n = 0;
+        for (int i = 0; i < draft.size(); i++) if (changed(i)) n++;
+        return n;
+    }
+
+    private void renumber() {
+        for (int i = 0; i < draft.size(); i++) draft.get(i).id = i;
+        render(false);
+    }
+
+    private void moveChannel(int from, int to) {
+        if (draft == null || to < 0 || to >= draft.size() || from == to) return;
+        Channel ch = draft.remove(from);
+        draft.add(to, ch);
+        renumber();
+        showMessage((ch.isEmpty() ? "Empty slot" : ch.name()) + " moved to CH " + (to + 1), HOT);
+    }
+
+    private void swapChannels(int a, int b) {
+        if (draft == null || b < 0 || b >= draft.size() || a == b) return;
+        Collections.swap(draft, a, b);
+        renumber();
+        showMessage("Swapped CH " + (a + 1) + " and CH " + (b + 1), HOT);
+    }
+
+    /** Asks for a channel number, then runs the action with its 0-based index. */
+    private void askChannel(String title, String info, java.util.function.IntConsumer then) {
+        int n = draft == null ? 0 : draft.size();
+        textDialog(title, info + " (1-" + n + ")", "", false, v -> {
+            try {
+                int ch = Integer.parseInt(v.trim());
+                if (ch < 1 || ch > n) throw new NumberFormatException();
+                then.accept(ch - 1);
+                return true;
+            } catch (NumberFormatException e) {
+                showMessage("Pick a channel from 1 to " + n, ALERT);
+                return false;
+            }
+        });
+    }
+
+    private void channelMenu(int i) {
+        if (draft == null || i >= draft.size()) return;
+        Channel ch = draft.get(i);
+        String title = "CH " + (i + 1) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
+        String[] opts = {"Move up", "Move down", "Move to channel…", "Swap with channel…", "Rename…", "Clear (make empty)", "Undo changes to this slot"};
+        new AlertDialog.Builder(this).setTitle(title).setItems(opts, (dlg, which) -> {
+            switch (which) {
+                case 0: moveChannel(i, i - 1); break;
+                case 1: moveChannel(i, i + 1); break;
+                case 2: askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to)); break;
+                case 3: askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)); break;
+                case 4: renameChannel(i); break;
+                case 5: clearChannel(i); break;
+                default: undoSlot(i); break;
+            }
+        }).show();
+    }
+
+    private void renameChannel(int i) {
+        Channel ch = draft.get(i);
+        textDialog("CHANNEL NAME", "CH " + (i + 1) + ". Up to 10 characters, shown on the radio. Blank = no name.",
+                ch.name(), false, v -> {
+                    String n = v.trim();
+                    if (!n.isEmpty() && !Repeater.validName(n)) {
+                        showMessage(n.length() > 10 ? "Too long: " + n.length() + " characters, the radio holds 10"
+                                : "Use plain letters, numbers and symbols", ALERT);
+                        return false;
+                    }
+                    ch.setName(n);
+                    render(false);
+                    return true;
+                });
+    }
+
+    private void clearChannel(int i) {
+        // Copy one of the radio's own empty slots if there is one, so it matches exactly.
+        Channel empty = null;
+        for (byte[] b : draftBase) {
+            Channel e = Channel.decode(b, 0, b.length);
+            if (e.isEmpty() && e.name().isEmpty()) {
+                empty = e;
+                break;
+            }
+        }
+        if (empty == null) {
+            empty = draft.get(i).copy();
+            empty.clear();
+        }
+        empty.id = i;
+        draft.set(i, empty);
+        render(false);
+        showMessage("CH " + (i + 1) + " will be cleared", HOT);
+    }
+
+    private void undoSlot(int i) {
+        byte[] b = draftBase.get(i);
+        draft.set(i, Channel.decode(b, 0, b.length));
+        render(false);
+    }
+
+    private void writeEdits() {
+        if (draft == null || !readyToWrite()) return;
+        int n = changedCount();
+        if (n == 0) {
+            showMessage("Nothing has changed yet", DIM);
+            return;
+        }
+        final List<byte[]> want = new ArrayList<>();
+        for (Channel ch : draft) want.add(ch.encode());
+        final List<byte[]> base = new ArrayList<>(draftBase);
+        final int grp = curGroup();
+        confirm("Write " + n + " changed channel" + (n == 1 ? "" : "s") + " to " + (grp >= 0 ? groupLabel(grp) : "the radio")
+                + "? The radio is read and backed up first.", () -> worker.execute(() -> {
+            try {
+                if (!readAll()) return;
+                if (!encoderGood()) {
+                    showMessage("Encoder check failed on this read. Nothing written.", ALERT);
+                    return;
+                }
+                if (curGroup() != grp) {
+                    showMessage("The radio is on a different group now. Nothing written.", ALERT);
+                    return;
+                }
+                List<Channel> now = channelsById();
+                for (int i = 0; i < base.size(); i++) {
+                    if (i >= now.size() || !Arrays.equals(now.get(i).raw, base.get(i))) {
+                        showMessage("CH " + (i + 1) + " changed on the radio since you started editing. Nothing written.", ALERT);
+                        return;
+                    }
+                }
+                int done = 0;
+                for (int i = 0; i < want.size(); i++) {
+                    if (Arrays.equals(want.get(i), base.get(i))) continue;
+                    done++;
+                    setBusy("Writing CH " + (i + 1) + " (" + done + "/" + n + ")...");
+                    if (!writeAndVerify(want.get(i))) {
+                        showMessage("Stopped at CH " + (i + 1) + ". Earlier ones were written. Restore the backup to undo.", ALERT);
+                        return;
+                    }
+                }
+                handler.post(() -> {
+                    draft = null;
+                    draftBase = null;
+                });
+                showMessage("Wrote " + done + " channels", STN);
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+        }));
+    }
+
+    // ---------------------------------------------------------------- channel groups
+
+    private void buildGroups(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        Proto.DevInfo di = devInfo;
+        int n = di != null ? di.regionCount : 0;
+        pageHeader(rows, imgs, "CHANNEL GROUPS", n > 0 ? "The radio's " + n + " groups of channels" : "Groups of channels on the radio");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (!connected() || di == null) {
+            para(c, "Connect the radio to see its groups.", DIM);
+            c.add(blank());
+            c.add(button("Connect radio", HOT, () -> go("radio")));
+        } else {
+            int cur = curGroup();
+            String[] gn = groupNames;
+            for (int g = 0; g < n; g++) {
+                boolean on = g == cur;
+                String name = g < gn.length && gn[g] != null && !gn[g].isEmpty() ? gn[g] : "(no name)";
+                TermView.Row r = new TermView.Row().add(on ? "► " : "  ", HOT)
+                        .add("GROUP " + (g + 1) + "  ", on ? HOT : SEC0, on)
+                        .add(pad(name, 11), name.startsWith("(") ? DIM : HrlTheme.sec(g), !name.startsWith("("))
+                        .add(on ? "[ON RADIO]" : "", STN);
+                final int gi = g;
+                r.tap = col -> groupMenu(gi);
+                r.pressTok = SEC0;
+                c.add(r);
+                if (g < n - 1) c.add(blank());
+            }
+            c.add(blank());
+            para(c, "Tap a group to switch the radio to it or rename it. Pushing repeaters and rearranging "
+                    + "work on the group the radio is on.", DIM);
+            if (cur < 0) para(c, "This radio didn't report which group it's on.", ALERT);
+            c.add(blank());
+            c.add(button("Read radio again", SEC0, this::readRadio));
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void groupMenu(int g) {
+        String[] opts = {"Switch radio to this group", "Rename this group"};
+        new AlertDialog.Builder(this).setTitle("Group " + (g + 1) + (groupLabel(g).length() > 3 ? " · " + groupLabel(g).substring(3) : ""))
+                .setItems(opts, (dlg, which) -> {
+                    if (which == 0) switchGroup(g);
+                    else renameGroup(g);
+                }).show();
+    }
+
+    /** UI thread: switch the radio to group g, then read it. */
+    private void switchGroup(int g) {
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            return;
+        }
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
+        if (g == curGroup()) {
+            showMessage("The radio is already on " + groupLabel(g), DIM);
+            return;
+        }
+        Runnable go = () -> worker.execute(() -> {
+            try {
+                if (switchGroupNow(g)) {
+                    readAll();
+                    showMessage("Radio is on " + groupLabel(g), STN);
+                } else {
+                    showMessage("The radio didn't confirm the switch. Check the radio, then Read radio.", ALERT);
+                }
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+        });
+        if (draft != null && changedCount() > 0) confirm("You have channel edits that aren't written. Switching groups throws them away. Switch anyway?", go);
+        else go.run();
+    }
+
+    /** Worker thread. Sends SET_REGION (no reply) and polls the radio's status until it reports group g. */
+    private boolean switchGroupNow(int g) throws InterruptedException {
+        if (g == curGroup()) return true;
+        handler.post(() -> {
+            draft = null;
+            draftBase = null;
+        });
+        setBusy("Switching radio to " + groupLabel(g) + "...");
+        if (!link.send(Proto.setRegion(g))) return false;
+        for (int t = 0; t < 16; t++) {
+            Thread.sleep(400);
+            Proto.Msg m = link.request(Proto.getHtStatus(), 2000);
+            if (m == null || m.status() != Proto.OK) continue;
+            Proto.HtStatus st = Proto.HtStatus.decode(m.body);
+            htStatus = st;
+            if (!st.extended) {
+                onLog("radio status has no group number; can't confirm the switch");
+                return false;
+            }
+            if (st.currentRegion == g) {
+                onLog("radio switched to group " + (g + 1));
+                Thread.sleep(300);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void renameGroup(int g) {
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            return;
+        }
+        String[] gn = groupNames;
+        String cur = g < gn.length && gn[g] != null ? gn[g] : "";
+        textDialog("GROUP NAME", "Group " + (g + 1) + ". Up to 10 characters, shown on the radio. Blank = no name.", cur, false, v -> {
+            String n = v.trim();
+            if (!n.isEmpty() && !Repeater.validName(n)) {
+                showMessage(n.length() > 10 ? "Too long: " + n.length() + " characters, the radio holds 10"
+                        : "Use plain letters, numbers and symbols", ALERT);
+                return false;
+            }
+            if (busy != null) {
+                showMessage("Busy: " + busy, ALERT);
+                return false;
+            }
+            worker.execute(() -> {
+                try {
+                    setBusy("Naming group " + (g + 1) + "...");
+                    Proto.Msg m = link.request(Proto.writeRegionName(g, n), 3000);
+                    if (m == null || m.status() != Proto.OK) {
+                        showMessage("The radio didn't take the name" + (m != null ? " (" + Proto.statusName(m.status()) + ")" : ""), ALERT);
+                        return;
+                    }
+                    m = link.request(Proto.readRegionName(g), 2000);
+                    String got = m != null && m.status() == Proto.OK ? Proto.regionName(m.body) : null;
+                    String[] copy = groupNames.clone();
+                    if (got != null && g < copy.length) copy[g] = got;
+                    groupNames = copy;
+                    if (got != null && got.equals(n)) showMessage("Group " + (g + 1) + " is now " + (n.isEmpty() ? "unnamed" : n), STN);
+                    else showMessage("Sent the name, but the radio reads back \"" + got + "\"", ALERT);
+                } catch (InterruptedException ignored) {
+                } finally {
+                    setBusy(null);
+                    refresh();
+                }
+            });
+            return true;
+        });
     }
 
     // ================================================================ backups
@@ -1524,9 +1929,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         checkRow(c, "Encoder check", encoderOk < 0 ? "not yet" : encoderOk + "/" + encoderTotal, encoderGood() ? ST_OK : ST_FAIL);
         checkRow(c, "Marked", list.size() + " repeaters", list.isEmpty() ? ST_FAIL : ST_OK);
         Proto.HtStatus hs = htStatus;
-        checkRow(c, "Channel group", hs != null && hs.currentRegion >= 0 ? "group " + (hs.currentRegion + 1) : "unknown", hs != null ? ST_OK : ST_INFO);
+        checkRow(c, "Channel group", curGroup() >= 0 ? groupLabel(curGroup()) : "unknown", curGroup() >= 0 ? ST_OK : ST_INFO);
         c.add(blank());
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
+        c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
         para(c, "Tap a channel below to rename it before writing.", DIM);
         c.add(button("Start at channel " + start, HOT, () -> textDialog("START CHANNEL",
                 "First channel to fill (1-" + count + "). Marked repeaters go in order, nearest first.",
@@ -1590,6 +1996,23 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         frame(rows, c);
     }
 
+    private void pickPushGroup() {
+        Proto.DevInfo di = devInfo;
+        if (!connected() || di == null) {
+            showMessage("Connect the radio first", ALERT);
+            return;
+        }
+        String[] items = new String[di.regionCount];
+        for (int g = 0; g < items.length; g++) items[g] = (g == curGroup() ? "► " : "   ") + "Group " + (g + 1)
+                + (groupLabel(g).length() > 3 ? "  " + groupLabel(g).substring(3) : "");
+        new AlertDialog.Builder(this).setTitle("Put the repeaters in which group?")
+                .setItems(items, (dlg, which) -> {
+                    if (which == curGroup()) return;
+                    confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
+                            () -> switchGroup(which));
+                }).show();
+    }
+
     private void push(List<Repeater> list, int start, int n) {
         if (!readyToWrite()) return;
         if (n <= 0 || list.isEmpty()) {
@@ -1598,10 +2021,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         final String power = prefs.getString(KEY_POWER, "H");
         final boolean tsql = prefs.getBoolean(KEY_TSQL, false);
-        confirm("Write " + n + " repeaters into channels " + start + "-" + (start + n - 1) + "? Those channels are overwritten.",
+        confirm("Write " + n + " repeaters into channels " + start + "-" + (start + n - 1)
+                        + (curGroup() >= 0 ? " of " + groupLabel(curGroup()) : "") + "? Those channels are overwritten.",
                 () -> worker.execute(() -> {
+                    final int grp = curGroup();
                     try {
                         if (!readAll()) return;
+                        if (!encoderGood()) {
+                            showMessage("Encoder check failed on this read. Nothing written.", ALERT);
+                            return;
+                        }
+                        if (curGroup() != grp) {
+                            showMessage("The radio is on a different group now. Nothing written.", ALERT);
+                            return;
+                        }
                         File before = lastBackup;
                         for (int i = 0; i < n; i++) {
                             Repeater r = list.get(i);
@@ -1941,7 +2374,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "# ABOUT",
                         "PocketRepeater · Hamer Radio Labs, from Bub's Garage.",
                         "",
-                        "- Bluetooth protocol documented by Kyle Husmann's benlink project (Apache-2.0).",
+                        "- Bluetooth protocol documented by Kyle Husmann's benlink and Ylian Saint-Hilaire's HTCommander (both Apache-2.0).",
                         "- Repeater data from HearHam.com, which offers its list free for apps. Fix listings at the source.",
                         "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
                         "",
@@ -1959,7 +2392,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
                         "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
-                        "- To change channel groups, switch the group on the radio, then Read radio.",
+                        "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
+                        "- REARRANGE: RADIO > Channels > Rearrange. Move, swap, rename or clear channels, then write. Only changed channels are written.",
                         "- The repeater lists are stored in the phone. Download fresh ones now and then.",
                 };
         }

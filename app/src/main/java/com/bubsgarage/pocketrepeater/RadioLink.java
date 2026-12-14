@@ -120,6 +120,11 @@ final class RadioLink {
         return null;
     }
 
+    /** Blocking. Sends a message that gets no reply (e.g. switching channel group). */
+    synchronized boolean send(byte[] msg) throws InterruptedException {
+        return ready && write(msg);
+    }
+
     private boolean write(byte[] data) throws InterruptedException {
         BluetoothGatt g = gatt;
         BluetoothGattCharacteristic ch = writeChar;

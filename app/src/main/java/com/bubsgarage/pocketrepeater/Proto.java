@@ -25,6 +25,10 @@ final class Proto {
     static final int CMD_READ_RF_CH = 13;
     static final int CMD_WRITE_RF_CH = 14;
     static final int CMD_GET_HT_STATUS = 20;
+    static final int CMD_WRITE_REGION_NAME = 59;
+    static final int CMD_SET_REGION = 60;        // the radio does not reply to this one
+    static final int CMD_READ_REGION_NAME = 73;
+    static final int GROUP_NAME_LEN = 10;
 
     // reply status codes
     static final int OK = 0;
@@ -89,6 +93,34 @@ final class Proto {
 
     static byte[] writeRfCh(Channel ch) {
         return encode(CMD_WRITE_RF_CH, ch.encode());
+    }
+
+    // --- channel groups ("regions"), as documented by HTCommander (Apache-2.0) ---
+
+    /** Switch the radio to channel group g (0-based). No reply comes back. */
+    static byte[] setRegion(int g) {
+        return encode(CMD_SET_REGION, new byte[]{(byte) g});
+    }
+
+    static byte[] readRegionName(int g) {
+        return encode(CMD_READ_REGION_NAME, new byte[]{(byte) g});
+    }
+
+    /** Group index + name, zero padded to 10 bytes. */
+    static byte[] writeRegionName(int g, String name) {
+        byte[] body = new byte[1 + GROUP_NAME_LEN];
+        body[0] = (byte) g;
+        byte[] n = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        System.arraycopy(n, 0, body, 1, Math.min(GROUP_NAME_LEN, n.length));
+        return encode(CMD_WRITE_REGION_NAME, body);
+    }
+
+    /** Reply body: status, group index, name (zero padded). */
+    static String regionName(byte[] body) {
+        if (body.length < 3) return "";
+        int end = 2;
+        while (end < body.length && body[end] != 0) end++;
+        return new String(body, 2, end - 2, java.nio.charset.StandardCharsets.UTF_8).trim();
     }
 
     // --- GAIA framing for RFCOMM (kept for a later Bluetooth Classic link) ---

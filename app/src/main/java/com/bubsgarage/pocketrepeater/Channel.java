@@ -124,6 +124,29 @@ final class Channel {
         setName(name == null || name.trim().isEmpty() ? r.channelName() : name.trim());
     }
 
+    /** Turns this slot into an empty channel (what the radio stores for an unused slot). */
+    void clear() {
+        rxMod = 0;
+        txMod = 0;
+        rxHz = 0;
+        txHz = 0;
+        txSub = 0;
+        rxSub = 0;
+        scan = false;
+        maxPower = false;
+        talkAround = false;
+        wide = false;
+        preDeEmphBypass = false;
+        sign = false;
+        medPower = false;
+        txDisable = false;
+        fixedFreq = false;
+        fixedBandwidth = false;
+        fixedTxPower = false;
+        mute = false;
+        nameBytes = new byte[10];
+    }
+
     String name() {
         int n = 0;
         while (n < nameBytes.length && nameBytes[n] != 0) n++;

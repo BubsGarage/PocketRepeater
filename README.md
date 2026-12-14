@@ -4,7 +4,7 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into a BTECH UV-Pro over Bluetooth, from an Android phone, offline.
 
-> Status: **0.2.3 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
+> Status: **0.3.0 test build.** Writing to the radio turns on only after the encoder check passes on your radio.
 
 ## What it does
 
@@ -15,6 +15,8 @@
   - Nearest first, with distance, direction, offset and tone
 - **Mark** the repeaters you want, **name** them (up to 10 characters, or keep the callsign), then **push** them into the radio starting at any channel
   - The radio is read and backed up again first, and every channel is read back to check it
+- **Channel groups**: switch the radio between its 6 groups and name them, and pick the group before pushing
+- **Rearrange** a group: move, swap, rename or clear channels, then write only what changed
 - **Restore** any backup, export backups as files
 - The HRL look: 44-column DOS screens, 14 themes, CRT scan lines
 
@@ -35,7 +37,7 @@ Built for the BTECH UV-Pro. The same protocol is used by the UV-50PRO, GMRS-Pro,
 
 ## Credits
 
-- Bluetooth protocol documented by Kyle Husmann's [benlink](https://github.com/khusmann/benlink) (Apache-2.0)
+- Bluetooth protocol documented by Kyle Husmann's [benlink](https://github.com/khusmann/benlink) (Apache-2.0) and Ylian Saint-Hilaire's [HTCommander](https://github.com/Ylianst/HTCommander) (Apache-2.0, channel group commands)
 - Repeater data: [HearHam.com](https://hearham.com), offered free for use in apps
 
 Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup.

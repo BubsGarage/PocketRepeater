@@ -129,6 +129,30 @@ public class ProtocolTest {
     }
 
     @Test
+    public void groupCommands() {
+        assertEquals("00 02 00 3c 02", Bits.hex(Proto.setRegion(2)));          // SET_REGION 60, group 3
+        assertEquals("00 02 00 49 05", Bits.hex(Proto.readRegionName(5)));     // READ_REGION_NAME 73
+        assertEquals("00 02 00 3b 01 48 4f 4d 45 00 00 00 00 00 00",            // WRITE_REGION_NAME 59
+                Bits.hex(Proto.writeRegionName(1, "HOME")));
+        assertEquals(15, Proto.writeRegionName(0, "TOOLONGNAME123").length);   // name cut to 10 bytes
+        // reply body: status 0, group 1, "HOME" zero padded
+        assertEquals("HOME", Proto.regionName(new byte[]{0, 1, 'H', 'O', 'M', 'E', 0, 0, 0, 0, 0, 0}));
+        assertEquals("", Proto.regionName(new byte[]{0, 1, 0, 0}));
+    }
+
+    @Test
+    public void clearChannel() {
+        Channel c = Channel.decode(palomarBytes(), 0, Channel.LEN);
+        c.clear();
+        assertTrue(c.isEmpty());
+        assertEquals("", c.name());
+        assertEquals(7, c.id);
+        Channel back = Channel.decode(c.encode(), 0, Channel.LEN);
+        assertTrue(back.isEmpty());
+        assertEquals(0, back.txSub);
+    }
+
+    @Test
     public void gaiaFrame() {
         assertEquals("ff 01 00 01 00 02 00 0d 05", Bits.hex(Proto.gaiaWrap(Proto.readRfCh(5))));
     }
