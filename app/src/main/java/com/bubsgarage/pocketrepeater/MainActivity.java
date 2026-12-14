@@ -2072,7 +2072,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         biosText.clear();
         biosTag.clear();
         biosTagTok.clear();
-        addBios("  POCKETREPEATER  BIOS v" + versionName() + "  (c) Bub's Garage", null, 0);
+        addBios("  POCKETREPEATER BIOS v" + versionName(), null, 0);   // 44 columns: keep each line short
+        addBios("  (c) Bub's Garage · Hamer Radio Labs", null, 0);
         addBios("", null, 0);
         BluetoothAdapter a = adapter();
         boolean btOn = a != null && a.isEnabled();
