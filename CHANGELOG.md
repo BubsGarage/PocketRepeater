@@ -1,3 +1,7 @@
+## PocketRepeater 1.1.1
+
+- GitHub page with screenshots, MIT license, and release and screenshot tools. The app is the same as 1.1.0.
+
 ## PocketRepeater 1.1.0
 
 - New: Trip planner (FIND > Trip planner), from Go Bag Command. Give it FROM, an optional VIA and TO, and it picks the repeaters you'll most likely reach along the drive:

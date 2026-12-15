@@ -22,29 +22,18 @@ keyAlias=pocketrepeater
 keyPassword=the key password
 ```
 
-**The repo.** Pick a license first (add a LICENSE file), then:
-
-```
-gh repo create BubsGarage/PocketRepeater --public --source . --push
-```
+**The repo** is BubsGarage/PocketRepeater (MIT, see LICENSE).
 
 ## Each release
 
 1. Bump `versionCode` (always up by 1) and `versionName` in `app/build.gradle`.
-2. Add the changes to `CHANGELOG.md`.
-3. Optionally refresh the built-in lists: `./tools/update-repeaters.sh`
-4. Build and check the signed APK:
-   ```
-   ./gradlew assembleRelease
-   ~/Android/Sdk/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
-   cp app/build/outputs/apk/release/app-release.apk PocketRepeater-1.0.0.apk
-   ```
-5. Commit, tag and publish (one APK per release, named `PocketRepeater-<version>.apk`):
-   ```
-   git add -A && git commit -m "PocketRepeater 1.0.0"
-   git tag v1.0.0 && git push && git push --tags
-   gh release create v1.0.0 PocketRepeater-1.0.0.apk --title "PocketRepeater 1.0.0" --notes-file CHANGELOG.md
-   ```
+2. Add a `## PocketRepeater <version>` entry at the top of `CHANGELOG.md`.
+3. Optionally refresh the built-in lists (`./tools/update-repeaters.sh`) and the screenshots (`./tools/screenshots.sh`).
+4. `./tools/release.sh`
+
+The script stops if the key, license or changelog entry is missing, if the tag already exists, or if a key file is in git.
+Then it builds and verifies the signed APK, commits and pushes, offers to make the repo public, tags, and publishes
+`PocketRepeater-<version>.apk` with that version's changelog as the notes (the whole changelog for the first release).
 
 ## Note on debug builds
 

@@ -4,11 +4,18 @@
 
 **Hamer Radio Labs** · Find repeaters and program them into your Bluetooth handheld from an Android phone. No cable, no computer, works offline.
 
+<!-- screenshots -->
 <p>
 <img src="docs/screenshots/main-menu.png" width="240" alt="Main menu">
-<img src="docs/screenshots/push.png" width="240" alt="Pushing a repeater to the radio">
-<img src="docs/screenshots/channels.png" width="240" alt="The radio's channels">
+<img src="docs/screenshots/trip.png" width="240" alt="Trip planner">
+<img src="docs/screenshots/push.png" width="240" alt="Pushing to the radio">
 </p>
+<p>
+<img src="docs/screenshots/main-menu-find.png" width="240" alt="Find repeaters menu">
+<img src="docs/screenshots/channels.png" width="240" alt="Rearranging channels">
+<img src="docs/screenshots/themes.png" width="240" alt="Color themes">
+</p>
+<!-- /screenshots -->
 
 ## What it does
 
@@ -57,7 +64,7 @@ Download `PocketRepeater-<version>.apk` from the [latest release](https://github
 ./gradlew assembleDebug
 ```
 
-Releasing: see [RELEASING.md](RELEASING.md).
+Screenshots: `./tools/screenshots.sh` (phone on USB). Releasing: `./tools/release.sh`, see [RELEASING.md](RELEASING.md).
 
 ## Credits
 
