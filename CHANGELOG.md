@@ -1,3 +1,13 @@
+## PocketRepeater 1.2.1
+
+- New: Baofeng UV-5G Mini (tested) and UV-5R Mini (should work) over Bluetooth. Turn on MENU > Wireless CPS on the radio, then connect as usual.
+  - Read, backup, push, rearrange and restore work on channels 1-255; channels past 255 are left as they are
+  - Changes go to the radio as one full upload of its memory (the radio ignores single-block writes), then the radio restarts; reconnect to see the new channels
+  - Each write reads the radio's own record first, so busy lockout, PTT ID, DTMF settings and 12-character names are kept
+  - UV-5G Mini: channels 1-30 are the fixed GMRS channels and are skipped; it only transmits on GMRS, so ham repeaters go in receive-only
+  - Protocol as worked out by CHIRP's UV-5R Mini driver
+- The log lists the Bluetooth services of any radio that isn't a BTECH type, to help add more radios
+
 ## PocketRepeater 1.1.1
 
 - GitHub page with screenshots, MIT license, and release and screenshot tools. The app is the same as 1.1.0.

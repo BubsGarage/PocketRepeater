@@ -17,7 +17,9 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * BLE link to a Benshi-protocol radio. One request at a time: send a command, wait for its reply.
+ * BLE link to the radio. One request at a time: send a command, wait for its reply.
+ * Benshi-protocol radios (UV-Pro, VR-N76...) are spoken to directly. Radios that only offer a serial-over-BLE
+ * service (the Baofeng UV-5R Mini family) go through MiniRadio, which answers the same requests.
  * All blocking calls must run off the UI thread.
  */
 @SuppressLint("MissingPermission")
@@ -44,6 +46,28 @@ final class RadioLink {
     private volatile CountDownLatch writeLatch;
     private final LinkedBlockingQueue<Proto.Msg> inbox = new LinkedBlockingQueue<>();
     String deviceName = "";
+
+    /** Serial-over-BLE services (notify, write), the ones ble-serial knows. */
+    private static final String[][] SERIAL = {
+            {"0000ffe1-0000-1000-8000-00805f9b34fb", "0000ffe1-0000-1000-8000-00805f9b34fb"},
+            {"0000ffe1-0000-1000-8000-00805f9b34fb", "0000ffe2-0000-1000-8000-00805f9b34fb"},
+            {"0000fff1-0000-1000-8000-00805f9b34fb", "0000fff2-0000-1000-8000-00805f9b34fb"},
+            {"6e400003-b5a3-f393-e0a9-e50e24dcca9e", "6e400002-b5a3-f393-e0a9-e50e24dcca9e"},
+            {"0000ff01-0000-1000-8000-00805f9b34fb", "0000ff02-0000-1000-8000-00805f9b34fb"},
+    };
+    private volatile MiniRadio mini;
+    private volatile BluetoothGattCharacteristic notifyChar;
+    private volatile int mtu = 23;
+    private final java.io.ByteArrayOutputStream stream = new java.io.ByteArrayOutputStream();
+
+    /** True when the radio is a UV-5R Mini type (clone protocol). */
+    boolean isMini() {
+        return mini != null;
+    }
+
+    MiniRadio mini() {
+        return mini;
+    }
 
     /**
      * How commands are framed. -1 = standard BLE (group16 cmd16 body, what the UV-Pro uses).
@@ -86,10 +110,22 @@ final class RadioLink {
         }
         framing = -1;
         compactHint = false;
+        mini = null;
+        notifyChar = null;
+        mtu = 23;
         readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
         if (!ready) {
             close();
             return false;
+        }
+        if (notifyChar != null) {
+            mini = new MiniRadio(port, deviceName);
+            if (!mini.unlock()) {
+                failReason = "the radio didn't answer. On the radio, turn on MENU > Wireless CPS, then connect again";
+                close();
+                return false;
+            }
+            return true;
         }
         if (!negotiate()) {
             failReason = "the radio didn't answer in any known command format";
@@ -164,6 +200,8 @@ final class RadioLink {
      */
     synchronized Proto.Msg request(byte[] msg, long timeoutMs) throws InterruptedException {
         Proto.Msg sent = Proto.decode(msg);
+        MiniRadio mr = mini;
+        if (mr != null) return ready ? mr.handle(sent) : null;
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!ready) return null;
             inbox.clear();
@@ -187,6 +225,11 @@ final class RadioLink {
 
     /** Blocking. Sends a message that gets no reply (e.g. switching channel group). */
     synchronized boolean send(byte[] msg) throws InterruptedException {
+        MiniRadio mr = mini;
+        if (mr != null) {
+            if (ready) mr.handle(Proto.decode(msg));
+            return ready;
+        }
         return ready && write(frame(msg));
     }
 
@@ -197,7 +240,7 @@ final class RadioLink {
         boolean withResponse = (ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
         int type = withResponse ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
-        log("TX " + Bits.hex(data));
+        if (notifyChar == null) log("TX " + Bits.hex(data));
         for (int tries = 0; tries < 10; tries++) {
             writeLatch = new CountDownLatch(1);
             boolean started;
@@ -221,6 +264,103 @@ final class RadioLink {
         listener.onLog(s);
     }
 
+    /** The serial link MiniRadio talks through: writes split to the packet size, notifications collected as a stream. */
+    private final MiniRadio.Port port = new MiniRadio.Port() {
+        @Override
+        public void write(byte[] b) throws InterruptedException {
+            int chunk = Math.max(20, mtu - 3);
+            for (int off = 0; off < b.length; off += chunk) {
+                byte[] part = java.util.Arrays.copyOfRange(b, off, Math.min(b.length, off + chunk));
+                if (!RadioLink.this.write(part)) {
+                    log("serial write failed");
+                    return;
+                }
+            }
+        }
+
+        @Override
+        public byte[] read(int n, long timeoutMs) throws InterruptedException {
+            long end = System.currentTimeMillis() + timeoutMs;
+            synchronized (stream) {
+                while (stream.size() < n) {
+                    long left = end - System.currentTimeMillis();
+                    if (left <= 0 || !ready) return null;
+                    stream.wait(left);
+                }
+                byte[] all = stream.toByteArray();
+                stream.reset();
+                stream.write(all, n, all.length - n);
+                return java.util.Arrays.copyOf(all, n);
+            }
+        }
+
+        @Override
+        public void clearInput() {
+            synchronized (stream) {
+                stream.reset();
+            }
+        }
+
+        @Override
+        public void log(String s) {
+            RadioLink.this.log(s);
+        }
+    };
+
+    /** Lists every service and characteristic (for the log), then picks a serial pair. */
+    private boolean findSerial(BluetoothGatt g) {
+        for (BluetoothGattService svc : g.getServices()) {
+            StringBuilder sb = new StringBuilder("service " + svc.getUuid());
+            for (BluetoothGattCharacteristic c : svc.getCharacteristics()) {
+                int p = c.getProperties();
+                sb.append("\n  ").append(c.getUuid()).append(' ')
+                        .append((p & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 ? "N" : "")
+                        .append((p & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0 ? "I" : "")
+                        .append((p & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ? "W" : "")
+                        .append((p & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 ? "w" : "")
+                        .append((p & BluetoothGattCharacteristic.PROPERTY_READ) != 0 ? "R" : "");
+            }
+            log(sb.toString());
+        }
+        for (String[] pair : SERIAL) {
+            for (BluetoothGattService svc : g.getServices()) {
+                BluetoothGattCharacteristic n = svc.getCharacteristic(UUID.fromString(pair[0]));
+                BluetoothGattCharacteristic w = svc.getCharacteristic(UUID.fromString(pair[1]));
+                if (n != null && w != null && canNotify(n) && canWrite(w)) {
+                    notifyChar = n;
+                    writeChar = w;
+                    log("serial link: notify " + n.getUuid() + ", write " + w.getUuid());
+                    return true;
+                }
+            }
+        }
+        // last try: a vendor service with one notify and one write characteristic
+        for (BluetoothGattService svc : g.getServices()) {
+            String u = svc.getUuid().toString();
+            if (u.startsWith("00001") && u.endsWith("-0000-1000-8000-00805f9b34fb")) continue; // standard services
+            BluetoothGattCharacteristic n = null, w = null;
+            for (BluetoothGattCharacteristic c : svc.getCharacteristics()) {
+                if (n == null && canNotify(c)) n = c;
+                if (w == null && canWrite(c)) w = c;
+            }
+            if (n != null && w != null) {
+                notifyChar = n;
+                writeChar = w;
+                log("serial link (guessed): notify " + n.getUuid() + ", write " + w.getUuid());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canNotify(BluetoothGattCharacteristic c) {
+        return (c.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0;
+    }
+
+    private static boolean canWrite(BluetoothGattCharacteristic c) {
+        return (c.getProperties() & (BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0;
+    }
+
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
@@ -230,6 +370,9 @@ final class RadioLink {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 boolean wasReady = ready;
                 ready = false;
+                synchronized (stream) {
+                    stream.notifyAll();
+                }
                 failReason = "disconnected (status " + status + ")";
                 log("disconnected (status " + status + ")");
                 if (readyLatch != null) readyLatch.countDown();
@@ -245,20 +388,26 @@ final class RadioLink {
         @Override
         public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
             log("MTU " + mtu);
+            if (status == BluetoothGatt.GATT_SUCCESS) RadioLink.this.mtu = mtu;
             g.discoverServices();
         }
 
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             BluetoothGattService svc = g.getService(SERVICE);
+            BluetoothGattCharacteristic ind;
             if (svc == null) {
-                failReason = "this device doesn't have the radio service (is it a UV-Pro / VR-N76 type radio?)";
-                log(failReason);
-                readyLatch.countDown();
-                return;
+                if (!findSerial(g)) {
+                    failReason = "this device isn't a radio PocketRepeater knows (no radio or serial service)";
+                    log(failReason);
+                    readyLatch.countDown();
+                    return;
+                }
+                ind = notifyChar;
+            } else {
+                writeChar = svc.getCharacteristic(WRITE);
+                ind = svc.getCharacteristic(INDICATE);
             }
-            writeChar = svc.getCharacteristic(WRITE);
-            BluetoothGattCharacteristic ind = svc.getCharacteristic(INDICATE);
             if (writeChar == null || ind == null) {
                 failReason = "radio service is missing its characteristics";
                 log(failReason);
@@ -317,7 +466,17 @@ final class RadioLink {
     };
 
     private void received(BluetoothGattCharacteristic c, byte[] value) {
-        if (!INDICATE.equals(c.getUuid()) || value == null) return;
+        if (value == null) return;
+        BluetoothGattCharacteristic nc = notifyChar;
+        if (nc != null) {
+            if (!nc.getUuid().equals(c.getUuid())) return;
+            synchronized (stream) {
+                stream.write(value, 0, value.length);
+                stream.notifyAll();
+            }
+            return;
+        }
+        if (!INDICATE.equals(c.getUuid())) return;
         log("RX " + Bits.hex(value));
         Proto.Msg m = compactDecode(value);
         if (m == null) m = Proto.decode(value);

@@ -43,8 +43,10 @@
 | BTECH UV-50PRO, GMRS-Pro, GMRS-50PRO | Should work, untested |
 | Vero VR-N76, VR-N7500, VR-N7600 | Should work, untested |
 | Radioddity GA-5WB, other Benshi-based radios | Should work, untested |
+| Baofeng UV-5G Mini | Tested (turn on MENU > Wireless CPS) |
+| Baofeng UV-5R Mini | Should work, untested |
 
-They all use the same Bluetooth protocol. If yours misbehaves, open **CONFIG > Log**, tap **Copy log** and open an issue with it.
+The BTECH, Vero and Radioddity radios share one Bluetooth protocol; the Baofeng Minis use their own, which PocketRepeater also speaks. If yours misbehaves, open **CONFIG > Log**, tap **Copy log** and open an issue with it.
 
 ## Install
 

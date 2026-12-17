@@ -138,7 +138,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private static final int[] RADII = {5, 10, 25, 50, 100, 200};
     private static final int MAX_RESULTS = 200;
-    private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI).*");
+    private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI|5R ?MINI|5G ?MINI|5RMINI|MINI-?5|UV-?5R|BAOFENG).*");
 
     private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4;
     private static final int COLS = TermView.COLS;
@@ -775,13 +775,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(button("Disconnect", SEC0, this::disconnect));
             c.add(blank());
         } else {
-            para(c, "1. Close the BTECH app (one app at a time can talk to the radio).", SEC0);
+            para(c, "1. Close the radio's own app (BTECH, Baofeng OLA...): one app at a time can talk to the radio.", SEC0);
             para(c, "2. Make sure the radio's Bluetooth is on.", SEC0);
             para(c, "3. Scan, then tap your radio. It reads the radio and saves a backup right away.", SEC0);
             c.add(blank());
             para(c, "Tested on the BTECH UV-Pro. Should also work (untested): UV-50PRO, GMRS-Pro, GMRS-50PRO, "
                     + "Vero VR-N76 / VR-N7500 / VR-N7600, Radioddity GA-5WB and other radios that use the same "
                     + "Bluetooth protocol. If yours misbehaves, send the log (CONFIG > Log).", DIM);
+            c.add(blank());
+            para(c, "Baofeng UV-5G Mini (tested) and UV-5R Mini (should work): first turn on MENU > Wireless CPS on the radio. "
+                    + "Changes go in as one upload; the radio then restarts, so reconnect to see them. "
+                    + "PocketRepeater works with its channels 1-255; the rest are left as they are. "
+                    + "On the 5G Mini, channels 1-30 are the fixed GMRS channels and are skipped.", DIM);
             c.add(blank());
             c.add(button(scanning ? "Scanning..." : "Scan for radios", HOT, this::findRadio));
             c.add(blank());
@@ -914,7 +919,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     readAll();
                 } else {
                     setBusy(null);
-                    showMessage("Couldn't connect: " + link.failReason() + ". Close the BTECH app and try again.", ALERT);
+                    showMessage("Couldn't connect: " + link.failReason() + ". Close the radio's own app and try again.", ALERT);
                 }
             } catch (InterruptedException ignored) {
             } finally {
@@ -1016,6 +1021,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             synchronized (channels) {
                 channels.clear();
                 channels.addAll(got);
+            }
+            MiniRadio mr = link.mini();
+            if (mr != null) {
+                ok = Math.max(0, ok - mr.encoderErrors);
+                onLog("mini: " + mr.model + ", channels 1-" + MiniRadio.APP_CHANNELS + " read; "
+                        + mr.encoderErrors + " encoder mismatches" + (mr.gmrs ? "; channels 1-30 are fixed GMRS" : ""));
             }
             String[] gn = new String[Math.max(0, devInfo.regionCount)];
             for (int g = 0; g < gn.length; g++) {
@@ -1488,6 +1499,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         return;
                     }
                 }
+                if (!commitMini()) return;
                 handler.post(() -> {
                     draft = null;
                     draftBase = null;
@@ -1721,6 +1733,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         return;
                     }
                 }
+                if (!commitMini()) return;
                 readAll();
                 showMessage("Restored " + saved.raws.size() + " channels", STN);
             } catch (InterruptedException ignored) {
@@ -1762,6 +1775,28 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private volatile String lastVerifyProblem = "";
+
+    /**
+     * Worker thread. UV-5R Mini type radios only keep changes from a full upload: after a batch of
+     * writes, upload it all and check. Other radios: nothing to do.
+     */
+    private boolean commitMini() throws InterruptedException {
+        MiniRadio mr = connected() ? link.mini() : null;
+        if (mr == null || !mr.hasStaged()) return true;
+        String err;
+        synchronized (link) {
+            err = mr.commit(this::setBusy);
+        }
+        if (err != null) {
+            onLog("mini upload: " + err);
+            mr.discard();
+            readAll();
+            showMessage("Upload to the radio didn't finish (" + err + "). The radio was read again; check the log.", ALERT);
+            return false;
+        }
+        if (!mr.note.isEmpty()) showMessage(mr.note, STN);
+        return true;
+    }
 
     private boolean readyToWrite() {
         if (!connected()) {
@@ -2241,6 +2276,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     /** The connected radio's own name (as it advertises itself), or "RADIO". */
     private String radioName() {
+        MiniRadio mr = connected() ? link.mini() : null;
+        if (mr != null) return mr.model.toUpperCase(Locale.US);
         String n = connected() ? link.deviceName : "";
         n = n == null ? "" : n.trim().toUpperCase(Locale.US);
         return n.isEmpty() || n.contains(":") ? "RADIO" : n;
@@ -2485,6 +2522,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                             }
                             written.add(r.key());
                         }
+                        if (!commitMini()) return;
                         unmark(written);
                         int left = list.size() - n;
                         showMessage("Wrote " + written.size() + " channels and unmarked them" + (left > 0 ? " · " + left + " didn't fit, still marked" : "")
