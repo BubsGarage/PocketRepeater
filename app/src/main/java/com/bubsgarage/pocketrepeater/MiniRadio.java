@@ -40,6 +40,10 @@ final class MiniRadio {
     /** A note about the last upload for the app to show (e.g. the radio restarted before it could be checked). */
     String note = "";
 
+    static final byte NAK = 0x15;
+    /** Ends a programming session: stock and Open-UV5R-Mini both take it; the open firmware saves on it. */
+    static final byte[] END = {'E'};
+
     /** The radio's memory: channels, then two settings areas. The radio only keeps writes from a full upload. */
     static final int[][] REGIONS = {{0x0000, 0x8040}, {0x9000, 0x0040}, {0xA000, 0x01C0}};
 
@@ -227,7 +231,8 @@ final class MiniRadio {
         }
         if (err != null) return err;
         port.log("mini: upload done, " + staged.size() + " channels changed");
-        // 4. read them back from the radio
+        // 4. end the session (Open-UV5R-Mini saves now; stock has already started restarting), then read them back
+        port.write(END);
         unlocked = false;
         blocks.clear();
         Map<Integer, byte[]> want = new java.util.TreeMap<>(staged);
@@ -235,17 +240,17 @@ final class MiniRadio {
         Thread.sleep(1500);
         progress.accept("Checking the channels...");
         if (!unlock()) {
-            // the 5G Mini saves the upload and restarts, dropping Bluetooth
-            note = "Saved. The radio restarts after an upload: reconnect and read it to see the new channels.";
-            port.log("mini: radio restarting after the upload (normal)");
+            // the stock 5G Mini saves the upload and restarts, dropping Bluetooth
+            note = "Saved. The radio didn't answer afterwards (stock Minis restart after an upload): reconnect and read it to check.";
+            port.log("mini: no answer after the upload (a stock Mini restarts; normal)");
             return null;
         }
         StringBuilder bad = new StringBuilder();
         for (Map.Entry<Integer, byte[]> e : want.entrySet()) {
             byte[] got = record(e.getKey(), true);
             if (got == null) {
-                note = "Saved. The radio restarts after an upload: reconnect and read it to see the new channels.";
-                port.log("mini: radio restarting after the upload (normal)");
+                note = "Saved. The radio didn't answer afterwards (stock Minis restart after an upload): reconnect and read it to check.";
+                port.log("mini: no answer after the upload (a stock Mini restarts; normal)");
                 return null;
             }
             if (!Arrays.equals(got, e.getValue())) {
@@ -265,12 +270,21 @@ final class MiniRadio {
         for (int[] rg : REGIONS) {
             byte[] img = image.get(rg[0]);
             for (int off = 0; off < rg[1]; off += Uv5rMini.WRITE_BLOCK) {
+                int real = Math.min(Uv5rMini.WRITE_BLOCK, rg[1] - off);
                 byte[] data = new byte[Uv5rMini.WRITE_BLOCK];
                 Arrays.fill(data, (byte) 0xFF);
-                System.arraycopy(img, off, data, 0, Math.min(Uv5rMini.WRITE_BLOCK, rg[1] - off));
+                System.arraycopy(img, off, data, 0, real);
                 port.clearInput();
                 port.write(Uv5rMini.writeFrame(rg[0] + off, data));
                 byte[] a = port.read(1, 3000);
+                if (a != null && a[0] == NAK && real < Uv5rMini.WRITE_BLOCK) {
+                    // stock wants every block padded to 0x80 over Bluetooth; Open-UV5R-Mini takes the 64-byte
+                    // settings areas only at their real size and refuses the padded block: send just the real bytes
+                    port.log(String.format("mini: %04X refused padded, sending its %d bytes", rg[0] + off, real));
+                    port.clearInput();
+                    port.write(Uv5rMini.writeFrame(rg[0] + off, Arrays.copyOf(data, real)));
+                    a = port.read(1, 3000);
+                }
                 if (a == null || a[0] != Uv5rMini.ACK) {
                     return String.format("no ack uploading %04X (%d of %d)", rg[0] + off, n + 1, total);
                 }

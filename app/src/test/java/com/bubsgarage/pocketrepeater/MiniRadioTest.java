@@ -357,6 +357,205 @@ public class MiniRadioTest {
         assertArrayEquals(Uv5rMini.emptyRec(), f.rec(2));     // nothing kept
     }
 
+
+    /**
+     * A pretend Open-UV5R-Mini (github.com/MegaTheLEGEND/Open-UV5R-Mini, src/app/program.c): the hello is found with
+     * a sliding window only outside a session; inside one, bytes are parsed as commands (needed()). Channels and
+     * 0xA000 are written in place but kept until the session ends ("E"); 0x8000 and 0x9000 take exactly 64 bytes,
+     * anything else gets 15. No restart: the session just ends.
+     */
+    static class OpenMini implements MiniRadio.Port {
+        final byte[] mem = new byte[0xB000];
+        final byte[] window = new byte[16];
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final byte[] in = new byte[4 + 0x100];
+        int inN;
+        boolean session;
+        final java.util.Map<Integer, Byte> pending = new java.util.HashMap<>();
+        int naks, ends, garbage;
+        final List<String> log = new ArrayList<>();
+
+        OpenMini() {
+            Arrays.fill(mem, (byte) 0xFF);
+        }
+
+        void put(int id, byte[] rec) {
+            System.arraycopy(rec, 0, mem, id * 32, 32);
+        }
+
+        byte[] rec(int id) {
+            return Arrays.copyOfRange(mem, id * 32, id * 32 + 32);
+        }
+
+        private int needed() {
+            switch (in[0]) {
+                case 'F': case 'M': case 'E': return 1;
+                case 'S': return 25;
+                case 'R': case 'Q': return 4;
+                case 'W': case 'P': return inN >= 4 ? 4 + (in[3] & 0xFF) : 4;
+                default: return 0;
+            }
+        }
+
+        private boolean inPlace(int a, int n) {
+            return a + n <= 0x8000 || (a >= 0xA000 && a + n <= 0xB000);
+        }
+
+        private void command() {
+            int a = (in[1] & 0xFF) << 8 | (in[2] & 0xFF), n = in[3] & 0xFF;
+            switch (in[0]) {
+                case 'F': for (int i = 0; i < 16; i++) out.write(0x30 + i); break;
+                case 'M': out.write("5RMINI  +L00000".getBytes(), 0, 15); break;
+                case 'S': out.write(0x06); break;
+                case 'R': {
+                    out.write('R'); out.write(in[1]); out.write(in[2]); out.write(n);
+                    byte[] d = new byte[n];
+                    for (int i = 0; i < n; i++) {
+                        Byte p = pending.get(a + i);
+                        d[i] = p != null ? p : (a + i < mem.length ? mem[a + i] : (byte) 0xFF);
+                    }
+                    byte[] c = Uv5rMini.crypt(d);
+                    out.write(c, 0, c.length);
+                    break;
+                }
+                case 'W': {
+                    byte[] d = Uv5rMini.crypt(Arrays.copyOfRange(in, 4, 4 + n));
+                    boolean ok = inPlace(a, n) || ((a == 0x8000 || a == 0x9000) && n == 64);
+                    if (ok) for (int i = 0; i < n; i++) pending.put(a + i, d[i]);
+                    else naks++;
+                    out.write(ok ? 0x06 : 0x15);
+                    break;
+                }
+                case 'E':
+                    end();
+                    break;
+                default:
+                    garbage++;
+            }
+        }
+
+        void end() {
+            for (java.util.Map.Entry<Integer, Byte> e : pending.entrySet()) mem[e.getKey()] = e.getValue();
+            pending.clear();
+            session = false;
+            ends++;
+        }
+
+        @Override
+        public void write(byte[] b) {
+            for (byte x : b) {
+                if (!session) {
+                    System.arraycopy(window, 1, window, 0, 15);
+                    window[15] = x;
+                    if (Arrays.equals(window, Uv5rMini.IDENT_COLOR)) {
+                        Arrays.fill(window, (byte) 0);
+                        session = true;
+                        inN = 0;
+                        out.write(0x06);
+                    }
+                    continue;
+                }
+                in[inN++] = x;
+                if (inN == 3 && in[0] == 'P' && in[1] == 'R' && in[2] == 'O') {
+                    inN = 0;
+                    continue;
+                }
+                int need = needed();
+                if (need == 0) {
+                    inN = 0;
+                    garbage++;
+                    continue;
+                }
+                if ((in[0] == 'W' || in[0] == 'P') && inN >= 4 && (in[3] & 0xFF) > 0x80) {
+                    inN = 0;
+                    continue;
+                }
+                if (inN >= need) {
+                    if (in[0] == 'R' || in[0] == 'W' || in[0] == 'F' || in[0] == 'M' || in[0] == 'S' || in[0] == 'E') {
+                        // 'R' from a stray hello reads junk; real ones are what we test
+                    }
+                    inN = 0;
+                    command();
+                }
+            }
+        }
+
+        @Override
+        public byte[] read(int n, long timeoutMs) {
+            byte[] all = out.toByteArray();
+            if (all.length < n) {
+                if (session) end();          // 3 s of quiet ends the session (and saves)
+                return null;
+            }
+            out.reset();
+            out.write(all, n, all.length - n);
+            return Arrays.copyOf(all, n);
+        }
+
+        @Override
+        public void clearInput() {
+            out.reset();
+        }
+
+        @Override
+        public void log(String s) {
+            log.add(s);
+        }
+    }
+
+    @Test
+    public void openFirmwareUploadAndCheck() throws Exception {
+        OpenMini f = new OpenMini();
+        byte[] a = chirpRec(146.73, 146.13, 0, 1072, "PALOMAR 2M");
+        f.put(0, a);
+        for (int i = 0x8000; i < 0x8040; i++) f.mem[i] = (byte) (i * 7);
+        for (int i = 0x9000; i < 0x9040; i++) f.mem[i] = (byte) (i * 3);
+        for (int i = 0xA000; i < 0xA1C0; i++) f.mem[i] = (byte) (i * 5);
+        byte[] before = f.mem.clone();
+        MiniRadio m = new MiniRadio(f, "MY MINI");
+        assertTrue(m.unlock());
+        assertFalse(m.gmrs);
+        assertEquals(Proto.OK, m.handle(Proto.decode(Proto.getDevInfo())).status());
+        for (int i = 0; i < 8; i++) m.handle(Proto.decode(Proto.readRfCh(i)));
+        assertEquals(0, m.encoderErrors);
+        Channel n = new Channel();
+        n.id = 5;
+        n.clear();
+        n.program(rep(445.68, -5, 107.2), "PALOMAR 70", "H", false, false);
+        assertEquals(Proto.OK, m.handle(Proto.decode(Proto.writeRfCh(n))).status());
+        assertNull(m.commit(x -> {}));
+        assertEquals("checked, not just saved", "", m.note);
+        assertEquals("the two settings areas went again at 64 bytes", 2, f.naks);
+        assertTrue(f.ends >= 1);
+        assertEquals(445_680_000L, Uv5rMini.getFreq(f.rec(5), 0));
+        assertArrayEquals(a, f.rec(0));
+        for (int x = 0; x < 0xA1C0; x++) {
+            if (x >= 5 * 32 && x < 6 * 32) continue;
+            if (x >= 0x8040 && x < 0xA000) continue;
+            assertEquals("byte " + Integer.toHexString(x), before[x], f.mem[x]);
+        }
+        // and the stock radio's path didn't change
+        FakeMini s = new FakeMini(Uv5rMini.IDENT_COLOR);
+        MiniRadio ms = new MiniRadio(s, "");
+        assertTrue(ms.writeChannel(n));
+        assertNull(ms.commit(x -> {}));
+        assertEquals(445_680_000L, Uv5rMini.getFreq(s.rec(5), 0));
+    }
+
+    @Test
+    public void openFirmwareSurvivesAStrayHello() throws Exception {
+        OpenMini f = new OpenMini();
+        f.put(0, chirpRec(146.52, 146.52, 0, 0, "CALL"));
+        MiniRadio m = new MiniRadio(f, "");
+        assertTrue(m.unlock());
+        // a hello sent inside the session (what our retry used to do) is parsed as junk, writes nothing
+        f.write(Uv5rMini.IDENT_GMRS);
+        f.write(Uv5rMini.IDENT_COLOR);
+        f.clearInput();
+        assertTrue(f.pending.isEmpty());
+        assertEquals(146_520_000L, m.readChannel(0, true).rxHz);
+    }
+
     @Test
     public void silentRadio() throws Exception {
         FakeMini f = new FakeMini(Uv5rMini.ascii("NOT A REAL RADIO"));

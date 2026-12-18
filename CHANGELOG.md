@@ -1,3 +1,11 @@
+## PocketRepeater 1.2.2
+
+- Baofeng UV-5R Mini running the open firmware Open-UV5R-Mini (in testing): open BT CHIRP on the radio (MENU > BLUETOOTH > BT CHIRP) and pair the phone once (press 5 there for pairing mode, then type the code it shows)
+  - its 64-byte settings areas are sent at their real size when the radio asks for that
+  - every upload now ends the session properly, so the open firmware saves right away and the channels are read back and checked
+- If a radio only talks to a paired phone, PocketRepeater starts Android's pairing prompt and says what to do
+- Clearer message when a stock Mini restarts after an upload
+
 ## PocketRepeater 1.2.1
 
 - New: Baofeng UV-5G Mini (tested) and UV-5R Mini (should work) over Bluetooth. Turn on MENU > Wireless CPS on the radio, then connect as usual.

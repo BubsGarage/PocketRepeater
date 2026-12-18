@@ -784,7 +784,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     + "Bluetooth protocol. If yours misbehaves, send the log (CONFIG > Log).", DIM);
             c.add(blank());
             para(c, "Baofeng UV-5G Mini (tested) and UV-5R Mini (should work): first turn on MENU > Wireless CPS on the radio. "
-                    + "Changes go in as one upload; the radio then restarts, so reconnect to see them. "
+                    + "Changes go in as one upload; a stock radio then restarts, so reconnect to see them. "
+                    + "Open-UV5R-Mini firmware (in testing): open MENU > BLUETOOTH > BT CHIRP and pair the phone once (press 5 there). "
                     + "PocketRepeater works with its channels 1-255; the rest are left as they are. "
                     + "On the 5G Mini, channels 1-30 are the fixed GMRS channels and are skipped.", DIM);
             c.add(blank());

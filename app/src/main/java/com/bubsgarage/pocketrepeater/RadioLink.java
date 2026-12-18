@@ -438,6 +438,18 @@ final class RadioLink {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 ready = true;
                 log("ready");
+            } else if (status == 5 || status == 8 || status == 15 || status == 137) {
+                // the radio only talks to a paired phone (Open-UV5R-Mini's default): start Android's pairing
+                boolean asked = false;
+                try {
+                    asked = g.getDevice().getBondState() == android.bluetooth.BluetoothDevice.BOND_NONE && g.getDevice().createBond();
+                } catch (SecurityException e) {
+                    log("pairing: " + e.getMessage());
+                }
+                failReason = "the radio wants a paired phone. On the radio turn on pairing (Open-UV5R-Mini: press 5 in BT CHIRP), "
+                        + (asked ? "type the code it shows in the pairing prompt, " : "pair it in Android's Bluetooth settings with the code it shows, ")
+                        + "then connect again";
+                log("needs pairing (status " + status + ")" + (asked ? "; pairing prompt started" : ""));
             } else {
                 failReason = "couldn't turn on radio replies (status " + status + ")";
                 log(failReason);
