@@ -584,9 +584,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     if (hasGroups()) go("groups");
                     else showMessage("This radio doesn't have channel groups", DIM);
                 }));
-        rd.add(item(sR, 5, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
-        rd.add(item(sR, 6, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
-        rd.add(item(sR, 7, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
+        rd.add(item(sR, 5, "Create a backup", SEC0, conn ? "[SAVE]" : null, conn ? HOT : DIM, c -> backupNow()));
+        rd.add(item(sR, 6, "Restore a backup", SEC0, "[" + Backup.list(this).length + "]", HOT, c -> go("restore")));
+        rd.add(item(sR, 7, "Export last backup", SEC0, "[FILE]", SUB, c -> exportBackup()));
+        rd.add(item(sR, 8, "Disconnect", SEC0, null, conn ? HOT : DIM, c -> disconnect()));
         section(rows, sR, 'R', "RADIO", rd);
 
         // [F] FIND REPEATERS
@@ -929,6 +930,33 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 setBusy(null);
                 refresh();
             }
+        });
+    }
+
+    /** RADIO > Create a backup: reads the whole radio fresh, saves it, then offers to copy it to a file. */
+    private void backupNow() {
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            go("radio");
+            return;
+        }
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
+        worker.execute(() -> {
+            boolean ok = false;
+            try {
+                ok = readAll();
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+            File b = lastBackup;
+            if (ok && b != null) runOnUiThread(() -> confirm("Backup saved in the app (" + b.getName() + "). "
+                    + "Also save a copy to a file, like Downloads or Drive, in case the phone is lost or the app is removed?",
+                    this::exportBackup));
         });
     }
 
@@ -3918,6 +3946,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "5. NAME: on the Marked or Push screen, tap a repeater's name to rename it (up to 10 characters). Blank uses the callsign.",
                         "6. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
                         "",
+                        "- BACKUPS: RADIO > Create a backup saves the whole radio any time, and can copy it to a file. Restore a backup puts it back.",
                         "- Before writing, the radio is read again and backed up. Every channel is read back to check it.",
                         "- Writing stays off until the encoder check passes: the app must rebuild every channel it read byte for byte.",
                         "- Repeaters the radio can't tune are marked [NOT ON RADIO] and left out. Channels the radio has locked (like a GMRS radio's built-in channels) are skipped.",

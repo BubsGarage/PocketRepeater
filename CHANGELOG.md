@@ -1,3 +1,7 @@
+## PocketRepeater 1.4.1
+
+- RADIO > Create a backup: reads the whole radio, saves a backup in the app, then offers to save a copy to a file (Downloads, Drive...)
+
 ## PocketRepeater 1.4.0
 
 - Tidier main menu
