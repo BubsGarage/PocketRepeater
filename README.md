@@ -63,7 +63,7 @@ Download `PocketRepeater-<version>.apk` from the [latest release](https://github
 ## Building
 
 ```bash
-./tools/update-repeaters.sh   # downloads HearHam's lists into the app
+./tools/update-repeaters.sh   # downloads HearHam's ham list into the app
 ./tools/import-mygmrs.py gmrs_repeaters.csv   # rebuilds the built-in GMRS list from a myGMRS export
 ./gradlew assembleDebug
 ```

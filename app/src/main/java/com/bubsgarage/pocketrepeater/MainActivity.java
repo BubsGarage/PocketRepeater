@@ -133,8 +133,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private boolean installPending = false;     // waiting for "Allow from this source"
 
     static final String HAM_URL = "https://hearham.com/api/repeaters/v1";
-    static final String[] GMRS_STATES = {"california", "oregon", "washington", "idaho"};
-    static final String GMRS_URL = "https://hearham.com/gmrscsv/%s.csv";
 
     private static final int[] RADII = {5, 10, 25, 50, 100, 200};
     private static final int MAX_RESULTS = 200;
@@ -364,12 +362,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "restore": buildRestore(rows, imgs); break;
             case "loc": buildLocation(rows, imgs); break;
             case "bands": buildBands(rows, imgs); break;
+            case "search": buildSearch(rows, imgs); break;
             case "results": buildResults(rows, imgs); break;
             case "trip": buildTrip(rows, imgs); break;
             case "marked": buildMarked(rows, imgs); break;
             case "push": buildPush(rows, imgs); break;
             case "pickstart": buildPickStart(rows, imgs); break;
-            case "data": buildData(rows, imgs); break;
             case "log": buildLog(rows, imgs); break;
             case "themes": buildThemes(rows, imgs); break;
             case "update": buildUpdate(rows, imgs); break;
@@ -573,7 +571,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         st.add(label("BACKUP").add(fit(lb == null ? "none yet" : backupWhen(lb), W - 10), lb == null ? DIM : SEC0, false));
         panel(rows, "STATUS", SEC0, st);
 
-        int sR = HrlTheme.sec(0), sF = HrlTheme.sec(1), sL = HrlTheme.sec(2), sC = HrlTheme.sec(3), sH = HrlTheme.sec(4);
+        int sR = HrlTheme.sec(0), sF = HrlTheme.sec(1), sC = HrlTheme.sec(3), sH = HrlTheme.sec(4);
 
         // [R] RADIO
         List<TermView.Row> rd = new ArrayList<>();
@@ -592,48 +590,17 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         section(rows, sR, 'R', "RADIO", rd);
 
         // [F] FIND REPEATERS
-        boolean g = gmrsMode();
-        boolean fm = prefs.getBoolean(KEY_FMONLY, true);
         List<TermView.Row> fr = new ArrayList<>();
-        fr.add(item(sF, 1, "Location", SEC0, fit(hasLoc() ? shortLoc() : "SET", 16), hasLoc() ? SUB : ALERT, c -> go("loc")));
-        fr.add(item(sF, 2, "Service", SEC0, g ? "GMRS" : "HAM", HOT, c -> {
-            prefs.edit().putBoolean(KEY_GMRS, !gmrsMode()).apply();
-            render(false);
-            showMessage(gmrsMode() ? "Searching GMRS repeaters" : "Searching ham repeaters", HOT);
-        }));
-        fr.add(item(sF, 3, "Bands", SEC0, g ? "GMRS" : bandsText(), g ? DIM : SUB, c -> {
-            if (gmrsMode()) showMessage("GMRS has one band. Switch Service to HAM to pick bands.", DIM);
-            else go("bands");
-        }));
-        fr.add(item(sF, 4, "Radius", SEC0, radiusText(), SUB, c -> {
-            prefs.edit().putInt(KEY_RADIUS, (radiusIdx() + 1) % RADII.length).apply();
-            render(false);
-        }));
-        fr.add(item(sF, 5, "FM only", SEC0, fm ? "[ON]" : "[OFF]", fm ? HOT : DIM, c -> {
-            prefs.edit().putBoolean(KEY_FMONLY, !prefs.getBoolean(KEY_FMONLY, true)).apply();
-            render(false);
-        }));
-        fr.add(item(sF, 6, "Search", SEC0, "[GO]", HOT, c -> search()));
+        fr.add(item(sF, 1, "Search", SEC0, "[" + fit((gmrsMode() ? "GMRS" : "HAM") + " " + radiusText(), 14) + "]", HOT, c -> go("search")));
         TripPlanner.Plan tp = trip;
-        fr.add(item(sF, 7, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
+        fr.add(item(sF, 2, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
                 HOT, c -> go("trip")));
-        fr.add(item(sF, 8, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
-        fr.add(item(sF, 9, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
-        fr.add(item(sF, 10, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        fr.add(item(sF, 3, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
+        fr.add(item(sF, 4, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 5, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
-        // [L] LISTS
-        List<TermView.Row> ls = new ArrayList<>();
-        ls.add(item(sL, 1, "Ham list (HearHam)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.ham.size()), HOT, c -> go("data")));
-        ls.add(item(sL, 2, "GMRS list (myGMRS)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.gmrs.size()), HOT, c -> go("data")));
-        ls.add(item(sL, 3, "Download fresh lists", SEC0, "[NET]", SUB, c -> confirm(
-                "Download the latest repeater lists from HearHam? Needs internet once; everything else works offline.",
-                this::downloadLists)));
-        section(rows, sL, 'L', "LISTS", ls);
-
         // [C] CONFIG
-        String pw = prefs.getString(KEY_POWER, "H");
-        boolean ts = prefs.getBoolean(KEY_TSQL, false);
         List<TermView.Row> cf = new ArrayList<>();
         cf.add(item(sC, 1, "Color theme", SEC0, theme.name, SUB, c -> go("themes")));
         cf.add(item(sC, 2, "CRT scan lines", SEC0, crt ? "[ON]" : "[OFF]", crt ? HOT : DIM, c -> toggleCrt()));
@@ -641,28 +608,16 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             prefs.edit().putString(KEY_UNITS, km() ? "mi" : "km").apply();
             render(false);
         }));
-        boolean noMed = devInfo != null && !devInfo.supportMediumPower;
-        cf.add(item(sC, 4, "New channel power", SEC0, pw.equals("H") ? "HIGH" : pw.equals("M") ? (noMed ? "MED→HIGH" : "MEDIUM") : "LOW", SUB, c -> {
-            String p = prefs.getString(KEY_POWER, "H");
-            prefs.edit().putString(KEY_POWER, p.equals("H") ? "M" : p.equals("M") ? "L" : "H").apply();
-            render(false);
-        }));
-        cf.add(item(sC, 5, "Tone squelch (RX tone)", SEC0, ts ? "[ON]" : "[OFF]", ts ? HOT : DIM, c -> {
-            prefs.edit().putBoolean(KEY_TSQL, !prefs.getBoolean(KEY_TSQL, false)).apply();
-            render(false);
-        }));
-        cf.add(item(sC, 6, "Probe channel IDs", SEC0, probeResult >= 0 ? "[" + probeResult + "]" : "[TEST]", SUB, c -> probe()));
-        boolean grx = prefs.getBoolean(KEY_GMRS_RX, false);
-        cf.add(item(sC, 7, "GMRS receive only", SEC0, grx ? "[ON]" : "[OFF]", grx ? HOT : DIM, c -> {
-            prefs.edit().putBoolean(KEY_GMRS_RX, !prefs.getBoolean(KEY_GMRS_RX, false)).apply();
-            render(false);
-        }));
-        cf.add(item(sC, 8, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
+        cf.add(item(sC, 4, "Update ham list", SEC0, listsLoading ? "[LOADING]" : String.format(Locale.US, "[%,d]", Repeaters.ham.size()),
+                Repeaters.ham.isEmpty() && !listsLoading ? ALERT : SUB, c -> confirm(
+                "Download the latest ham repeater list from HearHam? Needs internet once; everything else works offline. "
+                        + "(The GMRS list comes with app updates.)", this::downloadLists)));
+        cf.add(item(sC, 5, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
         String uv = updateVersion();
-        cf.add(item(sC, 9, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
+        cf.add(item(sC, 6, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
                 uv.isEmpty() ? DIM : ALERT, c -> { if (updateVersion().isEmpty()) checkForUpdates(true); else go("update"); }));
         boolean ua = prefs.getBoolean(KEY_UPD_AUTO, true);
-        cf.add(item(sC, 10, "Auto update check", SEC0, ua ? "[DAILY]" : "[OFF]", ua ? HOT : DIM, c -> {
+        cf.add(item(sC, 7, "Auto update check", SEC0, ua ? "[DAILY]" : "[OFF]", ua ? HOT : DIM, c -> {
             prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
             render(false);
         }));
@@ -672,8 +627,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<TermView.Row> hl = new ArrayList<>();
         hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
         hl.add(item(sH, 2, "Trip planner", SEC0, null, HOT, c -> go("help:trip")));
-        hl.add(item(sH, 3, "GMRS repeaters", SEC0, null, HOT, c -> go("help:gmrs")));
-        hl.add(item(sH, 4, "About & credits", SEC0, null, HOT, c -> go("help:about")));
+        hl.add(item(sH, 3, "About & credits", SEC0, null, HOT, c -> go("help:about")));
         section(rows, sH, 'H', "HELP", hl);
         rows.add(new TermView.Row());
     }
@@ -1052,35 +1006,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
     }
 
-    private void probe() {
-        if (!connected() || devInfo == null) {
-            showMessage("Connect and read the radio first", ALERT);
-            return;
-        }
-        if (busy != null) return;
-        worker.execute(() -> {
-            try {
-                int start = devInfo.channelCount, last = start - 1;
-                for (int i = start; i < 256; i++) {
-                    setBusy("Probing channel ID " + i + " (read only)...");
-                    Proto.Msg m = link.request(Proto.readRfCh(i), 2000);
-                    if (m == null || m.status() != Proto.OK) {
-                        onLog("probe: id " + i + " -> " + (m == null ? "no reply" : Proto.statusName(m.status())));
-                        break;
-                    }
-                    Channel ch = Channel.decode(m.body, 1, m.body.length - 1);
-                    onLog("probe: id " + i + " -> " + (ch.isEmpty() ? "(empty)" : Channel.mhz(ch.rxHz) + " " + ch.name()));
-                    last = i;
-                }
-                probeResult = last + 1;
-                showMessage("Probe: radio reports " + start + " channels; IDs 0-" + last + " answer. Nothing was written.", STN);
-            } catch (InterruptedException ignored) {
-            } finally {
-                setBusy(null);
-                refresh();
-            }
-        });
-    }
 
     // ================================================================ radio: channels
 
@@ -1124,11 +1049,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
-                para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: move, swap, rename, clear, or put one of My repeaters in it. "
+                para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: edit (tones, power, frequency), move, swap, rename, clear, or put one of My repeaters in it. "
                         + "Nothing changes on the radio until you write. * = changed.", DIM);
                 c.add(blank());
                 c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
                         n > 0 ? HOT : DIM, this::writeEdits));
+                c.add(button("Set power for all", SEC0, this::powerForAll));
                 c.add(button("Discard changes", SEC0, () -> {
                     if (changedCount() == 0) {
                         endEdit();
@@ -1372,7 +1298,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             showMessage("CH " + (i + 1) + " is locked by the radio", ALERT);
             return;
         }
-        ch.program(r, nameFor(r), newPower(), prefs.getBoolean(KEY_TSQL, false), rxOnlyFor(r));
+        ch.program(r, nameFor(r), newPower(), false, rxOnlyFor(r));
         ch.id = i;
         lastMoved = i;
         render(false);
@@ -1391,6 +1317,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 "Transmit    " + (ch.txDisable ? "OFF (receive only)" : Channel.mhz(ch.txHz) + " " + ch.offset()),
                 "TX tone     " + (ch.txSub == 0 ? none : Channel.subAudio(ch.txSub)),
                 "RX tone     " + (ch.rxSub == 0 ? none : Channel.subAudio(ch.rxSub)),
+                "Tone squelch " + (ch.rxSub != 0 && ch.rxSub == ch.txSub ? "ON (RX = TX tone)" : ch.rxSub != 0 ? "custom RX tone" : "OFF"),
                 "Power       " + ch.power(),
                 "Bandwidth   " + (ch.wide ? "wide" : "narrow"),
                 "Scan        " + (ch.scan ? "on" : "off"),
@@ -1423,7 +1350,17 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     askTone("RX TONE", "The tone the radio listens for (tone squelch): 100.0, D023, or blank for none.", ch.rxSub,
                             v -> ch.rxSub = v, i);
                     break;
-                case 5: {
+                case 5:
+                    if (ch.rxSub != 0) {
+                        ch.rxSub = 0;
+                    } else if (ch.txSub != 0) {
+                        ch.rxSub = ch.txSub;
+                    } else {
+                        showMessage("Set a TX tone first: tone squelch listens for the same tone", ALERT);
+                    }
+                    edited(i);
+                    break;
+                case 6: {
                     Proto.DevInfo d = devInfo;
                     boolean med = d == null || d.supportMediumPower;
                     String[] p = med ? new String[]{"High", "Medium", "Low"} : new String[]{"High", "Low"};
@@ -1435,17 +1372,38 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     });
                     break;
                 }
-                case 6:
+                case 7:
                     ch.wide = !ch.wide;
                     edited(i);
                     break;
-                case 7:
+                case 8:
                     ch.scan = !ch.scan;
                     edited(i);
                     break;
                 default:
                     break;
             }
+        });
+    }
+
+    /** Sets every programmed, unlocked channel in the draft to one power level. */
+    private void powerForAll() {
+        if (draft == null) return;
+        Proto.DevInfo d = devInfo;
+        boolean med = d == null || d.supportMediumPower;
+        String[] p = med ? new String[]{"High", "Medium", "Low"} : new String[]{"High", "Low"};
+        menuDialog("POWER FOR ALL", "Every programmed channel in this group (locked ones too, if the radio allows). "
+                + "Nothing changes on the radio until you write.", p, -1, "CANCEL", k -> {
+            int n = 0;
+            for (Channel ch : draft) {
+                if (ch.isEmpty() || ch.fixedTxPower) continue;
+                boolean hi = k == 0, md = med && k == 1;
+                if (ch.maxPower != hi || ch.medPower != md) n++;
+                ch.maxPower = hi;
+                ch.medPower = md;
+            }
+            render(false);
+            showMessage(n == 0 ? "Every channel was already " + p[k] : n + " channel" + (n == 1 ? "" : "s") + " set to " + p[k] + ": write to save", HOT);
         });
     }
 
@@ -2111,6 +2069,42 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     // ================================================================ find: bands
 
+    /** FIND > Search: where, what and how far, then GO. Remembers the last settings. */
+    private void buildSearch(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "SEARCH", "Find repeaters near a location");
+        int sF = HrlTheme.sec(1);
+        boolean g = gmrsMode();
+        boolean fm = prefs.getBoolean(KEY_FMONLY, true);
+        List<TermView.Row> fr = new ArrayList<>();
+        fr.add(item(sF, 1, "Location", SEC0, fit(hasLoc() ? shortLoc() : "SET", 16), hasLoc() ? SUB : ALERT, c -> go("loc")));
+        fr.add(item(sF, 2, "Service", SEC0, g ? "GMRS" : "HAM", HOT, c -> {
+            prefs.edit().putBoolean(KEY_GMRS, !gmrsMode()).apply();
+            render(false);
+            showMessage(gmrsMode() ? "Searching GMRS repeaters" : "Searching ham repeaters", HOT);
+        }));
+        fr.add(item(sF, 3, "Bands", SEC0, g ? "GMRS" : bandsText(), g ? DIM : SUB, c -> {
+            if (gmrsMode()) showMessage("GMRS has one band. Switch Service to HAM to pick bands.", DIM);
+            else go("bands");
+        }));
+        fr.add(item(sF, 4, "Radius", SEC0, radiusText(), SUB, c -> {
+            prefs.edit().putInt(KEY_RADIUS, (radiusIdx() + 1) % RADII.length).apply();
+            render(false);
+        }));
+        fr.add(item(sF, 5, "FM only", SEC0, fm ? "[ON]" : "[OFF]", fm ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_FMONLY, !prefs.getBoolean(KEY_FMONLY, true)).apply();
+            render(false);
+        }));
+        fr.add(item(sF, 6, "Search", SEC0, "[GO]", HOT, c -> search()));
+        section(rows, sF, 'S', "SEARCH", fr);
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        para(c, (g ? String.format(Locale.US, "%,d GMRS repeaters (myGMRS)", Repeaters.gmrs.size())
+                : String.format(Locale.US, "%,d ham repeaters (HearHam)", Repeaters.ham.size()))
+                + " built in. FM only skips digital-only repeaters.", DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
     private void buildBands(List<TermView.Row> rows, List<TermView.Img> imgs) {
         pageHeader(rows, imgs, "BANDS", "Which ham bands to search");
         List<TermView.Row> c = new ArrayList<>();
@@ -2132,7 +2126,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(r);
         }
         c.add(blank());
-        para(c, "For GMRS repeaters, switch Service to GMRS on the main menu.", DIM);
+        para(c, "For GMRS repeaters, switch Service to GMRS on the Search page.", DIM);
         c.add(blank());
         frame(rows, c);
     }
@@ -2180,7 +2174,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (!r.accessTag().isEmpty()) extra += " [" + r.accessTag() + "]";
         int fit = fitFor(r);
         String flag = fit == FIT_NO ? "[NOT ON RADIO] " : txOutOfBand(r) ? "[! TX " + String.format(Locale.US, "%.3f", r.txHz() / 1e6) + "] "
-                : fit == FIT_RX_ONLY ? "[RX ONLY] " : "";
+                : "";
         TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
                 .add(fit(flag + r.place() + extra, W - 14), r.fm && flag.isEmpty() ? SUB : ALERT, !flag.isEmpty());
         b.tap = tap;
@@ -2272,7 +2266,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 para(c, "Showing the nearest " + MAX_RESULTS + ". Shrink the radius to see fewer.", DIM);
             }
         } else if (Repeaters.ham.isEmpty() && Repeaters.gmrs.isEmpty()) {
-            para(c, "No repeater list loaded. Use LISTS > Download fresh lists once while you have internet.", ALERT);
+            para(c, "No repeater list loaded. Use CONFIG > Update ham list once while you have internet.", ALERT);
         } else if (gmrsMode() && Repeaters.gmrs.isEmpty()) {
             para(c, "No GMRS list loaded. The built-in myGMRS list may be missing: reinstall PocketRepeater.", ALERT);
         } else {
@@ -2388,8 +2382,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 .add(" " + tagText(st), tagTok(st)).noPress());
     }
 
+    /** Channels are always written with transmit on: the radio itself refuses to transmit where it can't. */
     private boolean rxOnlyFor(Repeater r) {
-        return (r.band().equals("GMRS") && prefs.getBoolean(KEY_GMRS_RX, false)) || fitFor(r) == FIT_RX_ONLY;
+        return false;
     }
 
     /** Can the connected radio use this repeater? Unknown bands = assume yes. */
@@ -2413,11 +2408,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         return true;
     }
 
-    /** CONFIG power, with MEDIUM turned into HIGH on radios that don't have medium. */
+    /** New channels go in at high power; change one with Edit, or a whole list with "Set power for all". */
     private String newPower() {
-        String p = prefs.getString(KEY_POWER, "H");
-        Proto.DevInfo d = devInfo;
-        return "M".equals(p) && d != null && !d.supportMediumPower ? "H" : p;
+        return "H";
     }
 
     private boolean hasGroups() {
@@ -2628,7 +2621,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return;
         }
         final String power = newPower();
-        final boolean tsql = prefs.getBoolean(KEY_TSQL, false);
+        final boolean tsql = false;
         final List<Integer> ids = new ArrayList<>(slots.subList(0, n));
         int oob = 0;
         for (int i = 0; i < n; i++) if (txOutOfBand(list.get(i))) oob++;
@@ -3356,26 +3349,17 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     }
                 }
                 Repeaters.clearGmrs();
-                // the myGMRS list is built in; each HearHam state list comes from the last download, or the built-in copy
+                // GMRS: only the built-in myGMRS list (it updates with the app). Old HearHam GMRS downloads are removed.
                 File gdir = new File(getFilesDir(), "gmrs");
-                Set<String> done = new HashSet<>();
-                File[] gf = gdir.listFiles((d, n) -> n.endsWith(".csv"));
-                if (gf != null) for (File g : gf) {
-                    try (InputStream in = new FileInputStream(g)) {
-                        Repeaters.addGmrsCsv(in, g.getName().replace(".csv", ""));
-                        done.add(g.getName());
-                    } catch (Exception e) {
-                        onLog("gmrs " + g.getName() + ": " + e);
-                    }
-                }
-                String[] names = getAssets().list("gmrs");
-                if (names != null) for (String n : names) {
-                    if (!n.endsWith(".csv") || done.contains(n)) continue;
-                    try (InputStream in = getAssets().open("gmrs/" + n)) {
-                        Repeaters.addGmrsCsv(in, n.equals("mygmrs.csv") ? "myGMRS" : n.replace(".csv", ""));
-                    } catch (Exception e) {
-                        onLog("gmrs " + n + ": " + e);
-                    }
+                File[] old = gdir.listFiles();
+                if (old != null) for (File gf : old) //noinspection ResultOfMethodCallIgnored
+                    gf.delete();
+                //noinspection ResultOfMethodCallIgnored
+                gdir.delete();
+                try (InputStream in = getAssets().open("gmrs/mygmrs.csv")) {
+                    Repeaters.addGmrsCsv(in, "myGMRS");
+                } catch (Exception e) {
+                    onLog("gmrs list: " + e);
                 }
                 onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
                         + Repeaters.gmrs.size() + " GMRS (" + Repeaters.gmrsSkipped + " skipped)");
@@ -3394,7 +3378,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return;
         }
         listsLoading = true;
-        showMessage("Downloading from HearHam...", HOT);
+        showMessage("Downloading the ham list from HearHam...", HOT);
         refresh();
         loader.execute(() -> {
             String result;
@@ -3416,25 +3400,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     tmp.renameTo(dst);
                     result = String.format(Locale.US, "Ham list: %,d repeaters (was %,d)", Repeaters.ham.size(), before);
                 }
-                File gdir = new File(getFilesDir(), "gmrs");
-                //noinspection ResultOfMethodCallIgnored
-                gdir.mkdirs();
-                int states = 0;
-                for (String st : GMRS_STATES) {
-                    File out = new File(gdir, st + ".csv");
-                    File t2 = new File(gdir, st + ".csv.tmp");
-                    try {
-                        fetch(String.format(Locale.US, GMRS_URL, st), t2);
-                        //noinspection ResultOfMethodCallIgnored
-                        t2.renameTo(out);
-                        states++;
-                    } catch (Exception e) {
-                        onLog("GMRS " + st + ": " + e.getMessage());
-                        //noinspection ResultOfMethodCallIgnored
-                        t2.delete();
-                    }
-                }
-                result += " · GMRS: " + states + " states";
             } catch (Exception e) {
                 result = "Download failed: " + e.getMessage();
                 onLog(result);
@@ -3460,45 +3425,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         } finally {
             c.disconnect();
         }
-    }
-
-    private void buildData(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        pageHeader(rows, imgs, "REPEATER LISTS", "Offline data from HearHam.com and myGMRS.com");
-        List<TermView.Row> c = new ArrayList<>();
-        c.add(blank());
-        checkRow(c, "Ham list", String.format(Locale.US, "%,d", Repeaters.ham.size()), Repeaters.ham.isEmpty() ? ST_FAIL : ST_OK);
-        c.add(text("  source: " + Repeaters.hamSource + "  ·  skipped " + Repeaters.hamSkipped, DIM));
-        checkRow(c, "GMRS list", String.format(Locale.US, "%,d", Repeaters.gmrs.size()), Repeaters.gmrs.isEmpty() ? ST_INFO : ST_OK);
-        c.add(text("  " + fit("from: " + Repeaters.gmrsSource, W - 2), DIM));
-        c.add(blank());
-        c.add(button(listsLoading ? "Working..." : "Download fresh lists", HOT, () -> confirm(
-                "Download the latest repeater lists from HearHam?", this::downloadLists)));
-        c.add(blank());
-        c.add(text("FIELDS IN THE HAM LIST", SUB));
-        para(c, Repeaters.hamFields.isEmpty() ? "(none)" : String.join(" ", Repeaters.hamFields), DIM);
-        c.add(blank());
-        c.add(text("FIELDS IN THE GMRS LISTS", SUB));
-        para(c, Repeaters.gmrsFields.isEmpty() ? "(none)" : String.join(" ", Repeaters.gmrsFields), DIM);
-        c.add(blank());
-        c.add(text("FIRST FEW, AS READ", SUB));
-        List<Repeater> sample = new ArrayList<>();
-        synchronized (Repeaters.ham) {
-            for (int i = 0; i < Math.min(3, Repeaters.ham.size()); i++) sample.add(Repeaters.ham.get(i));
-        }
-        synchronized (Repeaters.gmrs) {
-            for (int i = 0; i < Math.min(2, Repeaters.gmrs.size()); i++) sample.add(Repeaters.gmrs.get(i));
-        }
-        for (Repeater r : sample) {
-            c.add(text(fit(r.call, 9) + " " + r.freq() + " " + r.offset() + " " + r.tone(), SEC0));
-            c.add(text("  " + fit(r.city + " " + String.format(Locale.US, "%.3f,%.3f", r.lat, r.lon) + " " + r.mode, W - 2), DIM));
-        }
-        c.add(blank());
-        para(c, "Ham data: HearHam.com, free for use in apps. GMRS data: myGMRS.com (used with permission) and HearHam. "
-                + "GMRS repeaters are placed at their town's centre, so distances are approximate. "
-                + "ASK = permission required, MEMBERS / PAID = members only, TONE? = the tone isn't published: "
-                + "contact the owner. If a listing looks wrong, fix it at the source.", DIM);
-        c.add(blank());
-        frame(rows, c);
     }
 
     // ================================================================ log
@@ -3971,16 +3897,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "! Coverage is a guess from straight-line distance, not terrain. Mountains block more than this knows.",
                 };
-            case "gmrs":
-                return new String[]{
-                        "# GMRS REPEATERS",
-                        "Switch FIND > Service to GMRS to search GMRS repeaters instead of ham ones.",
-                        "",
-                        "- HearHam has GMRS lists for California, Oregon and Idaho. (Its Washington file is currently a copy of Oregon's.)",
-                        "- Not listed? Add it yourself: FIND > My repeaters > Add a repeater.",
-                        "- GMRS repeaters use a +5 MHz offset. Most use a CTCSS or DCS tone: check the listing.",
-                        "- CONFIG > GMRS receive only writes GMRS channels with transmit off, if you only want to listen.",
-                };
             case "about":
                 return new String[]{
                         "# ABOUT",
@@ -3996,8 +3912,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 return new String[]{
                         "# HOW IT WORKS",
                         "1. CONNECT: RADIO > Connect radio. Close the BTECH app first. The app reads every channel in the radio's current group and saves a backup.",
-                        "2. LOCATION: FIND > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
-                        "3. SEARCH: pick HAM or GMRS, the bands and a radius, then Search. Nearest first, with distance and direction.",
+                        "2. LOCATION: FIND > Search > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
+                        "3. SEARCH: FIND > Search. Pick HAM or GMRS, the bands and a radius, then GO. Nearest first, with distance and direction.",
                         "4. MARK: tap repeaters to mark them [x]. Marks are kept until you unmark them.",
                         "5. NAME: on the Marked or Push screen, tap a repeater's name to rename it (up to 10 characters). Blank uses the callsign.",
                         "6. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
@@ -4007,7 +3923,16 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Repeaters the radio can't tune are marked [NOT ON RADIO] and left out. Channels the radio has locked (like a GMRS radio's built-in channels) are skipped.",
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
-                        "- The repeater lists are stored in the phone. Download fresh ones now and then.",
+                        "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
+                                + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",
+                        "- The repeater lists are stored in the phone. CONFIG > Update ham list downloads HearHam's latest now and then.",
+                        "",
+                        "# GMRS",
+                        "GMRS needs an FCC license (no test). The GMRS list comes from myGMRS.com and updates with the app. "
+                                + "Each repeater is placed at its town's centre, so distances are approximate.",
+                        "- ASK: permission required. MEMBERS / PAID: members only. REACT / TRAVELERS: for those groups.",
+                        "- TONE?: the tone isn't published. Contact the owner, then add it with Edit.",
+                        "- GMRS repeaters listen 5 MHz above where they transmit (+5 MHz).",
                 };
         }
     }

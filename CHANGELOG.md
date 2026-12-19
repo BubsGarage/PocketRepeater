@@ -1,3 +1,15 @@
+## PocketRepeater 1.4.0
+
+- Tidier main menu
+  - FIND > Search opens its own page with Location, Service, Bands, Radius, FM only and GO
+  - CONFIG > Update ham list replaces the LISTS section (the GMRS list updates with the app)
+  - Removed: New channel power, Tone squelch, Probe channel IDs, GMRS receive only, and the GMRS help page (its tips are now in How it works)
+- New channels go in at high power with tone squelch off. Change either per channel in Edit
+- Channels are always written with transmit on; the radio itself decides where it can transmit
+- Edit: one-tap tone squelch (listen for the same tone you send)
+- Channels: "Set power for all" switches every channel in the group to High, Medium or Low
+- GMRS comes only from the built-in myGMRS list; HearHam's old GMRS state lists are no longer used
+
 ## PocketRepeater 1.3.1
 
 - Channel editor: tap a channel, then "Edit" to change its name, receive and transmit frequencies, TX and RX tones, power, bandwidth and scan

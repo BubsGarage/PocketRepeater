@@ -33,12 +33,5 @@ if isinstance(d, dict):
 print(json.dumps(d[0], indent=1)[:1500] if d else "(empty)")
 PY
 
-for ST in california oregon washington idaho; do
-  if curl -fsL --retry 2 -A "PocketRepeater-build" -o "$A/gmrs/$ST.csv.tmp" "https://hearham.com/gmrscsv/$ST.csv"; then
-    mv "$A/gmrs/$ST.csv.tmp" "$A/gmrs/$ST.csv"
-    echo "GMRS $ST: $(($(wc -l < "$A/gmrs/$ST.csv") - 1)) rows · header: $(head -1 "$A/gmrs/$ST.csv")"
-  else
-    rm -f "$A/gmrs/$ST.csv.tmp"
-    echo "GMRS $ST: not available"
-  fi
-done
+# GMRS comes from myGMRS: tools/import-mygmrs.py. HearHam's old GMRS state files are no longer used.
+rm -f "$A"/gmrs/california.csv "$A"/gmrs/oregon.csv "$A"/gmrs/washington.csv "$A"/gmrs/idaho.csv

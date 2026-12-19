@@ -1,8 +1,0 @@
-Name,California GMRS,,,,,,,,,,,
-icon,https://hearham.com/gmrscsv/GmrsTower.svg,,,,,,,,,,,
-,,,,,,,,,,,,
-url,callsign,city,latitude,longitude,mode,encode,decode,frequency,offset,description,active, 
-http://www.barnsys.org/guide.html,WPUI299,San Francisco,37.1165,-122.0142,FM,141.3,141.3,462.55,5,Bay Area Repeater,TRUE,
-https://californiagmrsnetwork.org/,TC1GMRS,Fresno,36.7246667,-119.16,FM,103.5,103.5,462.7,5,California GMRS Network,TRUE,
-https://californiagmrsnetwork.org/,TC2GMRS,Fresno,36.7246667,-119.16,FM,103.5,103.5,462.675,5,California GMRS Network,TRUE,
-https://www.genoak.org/repeater/,GENOAK,Oakland,37.8045,-122.2714,FM,0,0,462.575,5,Genoak,TRUE,
