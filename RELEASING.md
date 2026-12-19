@@ -13,7 +13,7 @@ keytool -genkeypair -v -keystore ~/keys/pocketrepeater-release.jks -alias pocket
         -keyalg RSA -keysize 4096 -validity 36500
 ```
 
-Then create `keystore.properties` in the project folder (it's in .gitignore; never commit it):
+Then create `~/keys/pocketrepeater-keystore.properties` (release.sh copies it into the project folder when it is missing; it is in .gitignore, never commit it):
 
 ```
 storeFile=/home/YOU/keys/pocketrepeater-release.jks

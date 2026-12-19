@@ -17,7 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The offline repeater lists: HearHam's ham list (JSON) and HearHam's GMRS state lists (CSV).
+ * The offline repeater lists: HearHam's ham list (JSON), HearHam's GMRS state lists (CSV) and the myGMRS list (CSV).
  * Pure Java (no Android), so it can be tested on a computer.
  *
  * HearHam doesn't document its fields, so each one is looked up under several likely names,
@@ -49,6 +49,7 @@ final class Repeaters {
     private static final String[] K_LAT = {"latitude", "lat"};
     private static final String[] K_LON = {"longitude", "lon", "lng", "long"};
     private static final String[] K_MODE = {"mode", "modes", "type", "emission"};
+    private static final String[] K_ACCESS = {"access", "access_type"};
     private static final String[] K_STATUS = {"operational", "status", "active"};
 
     private static String get(Map<String, String> f, String[] keys) {
@@ -167,6 +168,7 @@ final class Repeaters {
         String city = get(f, K_CITY), state = get(f, K_STATE);
         r.city = state.isEmpty() || city.toLowerCase(Locale.US).contains(state.toLowerCase(Locale.US)) ? city : city + ", " + state;
         r.mode = get(f, K_MODE);
+        r.access = get(f, K_ACCESS);
         r.fm = isFm(r.mode);
         String st = get(f, K_STATUS).toLowerCase(Locale.US);
         if (st.equals("0") || st.equals("false") || st.startsWith("off") || st.startsWith("down") || st.startsWith("inactive")) return null;

@@ -9,6 +9,7 @@ APK="PocketRepeater-$VER.apk"
 echo "== PocketRepeater $VER"
 
 # checks before anything changes
+[ -f keystore.properties ] || { [ -f "$HOME/keys/pocketrepeater-keystore.properties" ] && cp "$HOME/keys/pocketrepeater-keystore.properties" keystore.properties && echo "keystore.properties copied from ~/keys"; }
 [ -f keystore.properties ] || { echo "keystore.properties is missing (see RELEASING.md)"; exit 1; }
 [ -f LICENSE ] || { echo "LICENSE is missing"; exit 1; }
 [ -s app/src/main/assets/hearham.json ] || { echo "The built-in ham list is missing: run ./tools/update-repeaters.sh first"; exit 1; }

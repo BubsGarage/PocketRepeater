@@ -1,3 +1,12 @@
+## PocketRepeater 1.3.0
+
+- GMRS finder: about 4,000 GMRS repeaters from myGMRS.com are now built in (used with permission), so it works nationwide. Before, it had only a handful from HearHam.
+  - Each repeater is placed at its town's centre, so distances are close but not exact
+  - Tags in the list: ASK (permission required), MEMBERS / PAID (members only), REACT, TRAVELERS, TONE? (tone not published: contact the owner)
+  - Downloading fresh lists still updates HearHam's lists and keeps the myGMRS list
+- tools/import-mygmrs.py rebuilds the built-in GMRS list from a new myGMRS export
+- Release script copies keystore.properties from ~/keys when it's missing
+
 ## PocketRepeater 1.2.4
 
 - Put back the built-in repeater lists that were left out of 1.2.3, so a new install finds repeaters before its first download

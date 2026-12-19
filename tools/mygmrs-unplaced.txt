@@ -1,0 +1,242 @@
+# state,city,name  (add a line to tools/data/places-extra.csv: state,place,lat,lon)
+AK,Knik-Fairview,WSMC728
+AL,Priceville,WRPD520
+AL,Goshen Valley,WSER351 Repeater
+AL,Ellisville,Weisner Mountain 625 Repeater
+AR,Ladelle,Ladelle 700
+AZ,Witch Well,WWERN1
+CA,Lodoga,550 Lodoga
+CA,Indian Valley,700 Walker
+CA,Angeles National Forest,Beehive
+CA,Coloma-Lotus,CERA-2
+CA,Mosquito,CERA-5
+CA,Lotus West,CERA-7
+CA,Donner Peak,DONNER 650
+CA,East La,ELA 550
+CA,San Francisco San Jose,GMRS NETWORK
+CA,Cisco Grove,Grouse Ridge
+CA,LAX Airport,HARC RF GROUP
+CA,Gilman Springs,HP DANIEL
+CA,Heaps Peak,HP HEAPS
+CA,Pine Cove,HP MARION
+CA,RECHE Peak,HP RECHE
+CA,Santiago Peak,HP SANTIAGO
+CA,Mt. Harvard,Harvard
+CA,John Wayne Peak,Mesa Bravo
+CA,Pleasants Peak,Mesa Bravo II
+CA,Mt. Lukens,Mesa Charlie
+CA,San Jacinto Mountains,Mesa Foxtrot
+CA,Ord Mt,Mesa OHV/ORD Mt
+CA,Scu,Mines1
+CA,Donner,NVGMRS_650 DONNER
+CA,Inland Empire,Notarubicon aka Ranchino
+CA,Wilsonia,Park Ridge 675
+CA,Wilsonia,Park Ridge 700
+CA,Shasta Valley,Shasta Valley 625
+CA,Cisco Grove,Signal Peak 700
+CA,SF BAY AREA (KINGS MT),WEST SIDE
+CA,Point Reyes,West Marin Disaster Council
+CO,Black Forest,Black Forest 700
+CO,Carlton,CRLTN600
+CO,Mt. Blanca,FREEnet SLV-GRMS-1
+CO,SE Denver,Front Range - 700 South
+CO,Pinon,PINON575
+CO,Raspberry 575,Raspberry 575
+CO,Rustic,Rustic 575
+CO,Vineland,WRCU719 Vineland
+DC,DC,Federal City 700
+FL,Taylor Co Beaches,Beaches 575
+FL,City of Layton,Conch GMRS 4 - Layton
+FL,Ocean Reef,Conch GMRS 6 - Ocean Reef
+FL,Econfina State Park,Econfina 675
+FL,Pasiley,Family-Net
+FL,Espanola,Flagler County Assist REACT TAC 10
+FL,espanola,Flagler GMRS
+FL,Fort Drum,Fort Drum 650
+FL,Big Cypress,Gator 675
+FL,West Orange County,J&B 675
+FL,Pizzle,Pizzle700
+FL,Little Havana,SFLGMRS NODE 1125-650
+FL,Allapattah,SFLGMRS NODE 1142-625
+FL,Durbin,South Jax 575
+FL,Portland,WSBN348
+FL,Wallace,Wallace 650
+GA,Sandy Cross,Sandy Cross 625
+GA,Pine Log Mtn,WQLS855
+HI,Makakilo,Pueo 575
+ID,Rockford Bay,Rockford Bay
+ID,Taylorville,Taylor675
+ID,mountain,moho550
+IL,Hartland Township,HARTLAND 575
+IL,Heartland,McHenry County
+IL,Sand Ridge,Sand Ridge 675
+IL,Future City,WQQM601-R
+IN,Peoga,RUSTY 725
+IN,Salem Center,Salem Center 700
+KY,MT.Olivet,Brierly Ridge
+KY,Buttonsberry,Buttonsberry
+KY,Mckee KY,Jackson CO 600 WRVF333
+KY,Short Creek,Layman Farms
+KY,Graefenburg,Shelby 725
+LA,Sunshine Bridge,Ascension Amateur Radio Club
+LA,Bayou Lourse,Bayou Lourse .550
+LA,Atchafalaya Basin,WRTJ799-R
+MA,Pepperal Ma,Litchfield 625 (Pepperal, MA)
+MA,High Enough,Mudpit
+MA,Yarmouth,Yarmouth 575
+MD,Carney,Carney 625
+MD,North Laurel,North Laurel
+ME,Woodstock,Spruce 675
+MI,Parshallville,Parshallville
+MI,Tompkins,Tompkins .600
+MN,Silica,Beauty Mountain
+MN,Northern Anoka County,Central Minnesota 1
+MN,Greenfield,Greenfield 650
+MN,Fourtown,Jelle
+MN,South Apple Valley,South Apple Valley
+MO,Eoila,Big Head repeater network 2
+MO,Cooper Hill,Osage 625
+MO,Mehlville,Soco 575
+MO,St.Clair,St.Clair
+MO,North East Independence,US24/M291 - 700
+NC,Gamewell,HAHN01
+NC,McCain,McCain GMRS
+NC,LUART,SHG 550
+NC,Savannah,Sassafras 625
+NC,Suaratown Mountain,Suaratown Mountain
+NC,Morrison,We the people Repeater
+NJ,Stone Bridge,Delta4N6 - 575
+NM,Lybrook,Lybrook 700
+NM,Hill,QH725
+NM,Shiprock NM,Red ValleyAZ 550
+NV,89048,Central Pahrump
+NV,Rachel,DreamlandResort
+NV,Las Vegas Summerlin,TPC 650
+NY,Tha BRONX,BRONX MT. Haven 675
+NY,BRONX KINGSBRIDGE,BRONX 550 BROADNET GMRS REPEATER SYSTEMS            HEIGHTS
+NY,BTG Southampton,BTG 575 LI East End
+NY,BTG Plainview,BTG 625 LI West
+NY,BTG Selden,BTG 650 LI East
+NY,Sullivan co,ERS SCOP
+NY,Ellery Center,Ellery 675
+NY,Jamaica Queens New York,Emergency Group
+NY,Chili,Empire State GMRS System - ZELLO
+NY,Pittstown,Fire2525
+NY,Horicon,First Due North
+NY,Hanover,Hanover. 675
+NY,Brooklyn N.Y.,Home-Repeater
+NY,Inghams Mills,MAES 600
+NY,New Scotland,SeaCom-3
+NY,New York State,Simplex repeater
+NY,Varick,Varick 625
+NY,Westville,WRQF-505 Experimental
+NY,30 Willowmemoc Rd, 12758,Willowmemoc Camp Grounds WRCQ410                          Livingston Manor NY
+OH,Chippewa Twp,Chippewa725
+OH,Withamsville,SWOH GMRS East Repeater
+OH,Mt. Carmel,SWOHGMRS Experimental 1
+OH,Mt. Carmel,SWOHGMRS Experimental 2
+OH,Saybrook Twp.,WRWV204 Saybrook
+OH,Fairfield Beach,WRXY731
+OK,Winding Stair Mountain,wrup233
+OR,Three Lynx,FOREST
+OR,Hopewell,Hopewell 650
+OR,Oak Lodge,OAK725
+OR,Hauser,Shutters Landing
+PA,jennersville,625 moto
+PA,Delroy,Delroy Boy 575
+PA,Huffs Church,Huffs Church 625
+PA,Parkesburg Chester County,John-7000
+PA,My Holly,My Holly
+PA,North East Philadelphia,NE Philly 575
+PA,Lynnville,Northwestern 550
+PA,CambriaSummersetGMRS,SomersetCambriaGMRS
+PA,South Philadelphia,South 1
+PA,New Hanover,Upper Perk
+PA,3200 creek road newport pa,WILA
+PA,East Drumore,WRFG936
+PR,unknown,1M-EAST-REPEATER
+PR,unknown,2M-EAST-REPEATER
+PR,Yunque,El Yunque Por Fin
+PR,Florida,GMRS FLORIDA PR
+PR,cordillera jaicoa moca,Gmrs emergency support
+PR,Puerto Rico,IslaComm 575
+PR,Puerto Rico,IslaComm 600
+PR,Puerto Rico,IslaComm 625
+PR,Puerto Rico,IslaComm 650
+PR,Puerto Rico,IslaComm 675
+PR,Puerto Rico,IslaComm 700
+PR,Puerto Rico,IslaComm 725
+PR,00603,Nelson Sanabria
+PR,Puerto Rico,PURIx GMRS-HUB 201
+PR,Puerto Rico,PURIx GMRS-HUB 900
+PR,Puerto Rico,PURIx GMRS-HUB 912
+PR,Puerto Rico,PURIx GMRS-NET 905
+PR,Puerto Rico,PURIx GMRS-NET 906
+PR,Puerto Rico,PURIx GMRS-NET 908
+PR,Puerto Rico,PURIx GMRS-NET 911
+PR,Puerto Rico,PURIx GMRS-NET 914
+PR,Puerto Rico,PURIx GMRS-NET 915
+PR,Puerto Rico,PURIx GMRS-NET 917
+PR,San Juan Río Piedras,SAMUEL347
+PR,ATALAYA AGUADA,SCCOMM
+PR,[SITE] [CERRO MARQUESA],SISTEMA ALTERNO S.A.C P.R.
+PR,[SITE] CERRO MARQUESA.,SISTEMA ALTERNO S.A.C. P.R.
+PR,Moca P,R,Supervivencia Eco-integrada
+PR,ISLA DE MONA,WP 444 NET
+PR,Roncador Utuado,WQTB486
+PR,CAGUAS PUEBLO,WRBW762
+PR,cerro marquesa,sistema alterno
+RI,Prov,Prov
+SC,Antioch,GARDNET 550
+SC,Glymphville,GLYMPHVILLE 625
+SC,Lake Hartwell,Hartwell 625
+SC,Pine hill,Pine land farms
+SC,Caesars Head,Upstate 675 Caesars Head
+SD,Mount Coolidge. Custer,WSCE787
+SD,Bear Mountain,WSCE787
+TN,Middle Valley,Middle Valley 550
+TN,Millersville,Millersville GMRS
+TN,TELLICO,STARMOUNTAIN 550
+TN,Gruetli,Wrtz549
+TN,Erwin unicoi,pinnacle mountain
+TX,ARLINGTON TX,Arlington SE
+TX,Lake Victor,BurnetCo650
+TX,Circle D Estates,Circle D Estates
+TX,Callahan County NW Rural Area,GMRS19R
+TX,Northwest Callahan County,GMRS22R
+TX,HOLIDAY BEACH,HOLIDAY BEACH-LAMAR 600
+TX,Hudson,Hudson625
+TX,Independence,Independence 575
+TX,El Campo-New Taiton,Mott Slough Radio
+TX,Las Colinas,NTX.725
+TX,PURLEY,PURLEY 650
+TX,Talty,Talty700
+TX,Belott,Treepeater
+TX,Potosi,Tri-County
+TX,University Park,UP 625
+TX,Carlos,WRHV671
+TX,Lakeport,WRVG545
+TX,sparta hill,wsnk854
+UT,Hamlin Valley,Hamlin Valley
+UT,South of Salina,Seven Mile
+UT,Silver City,Silver City
+UT,Spring lake,Spring Lake
+VA,Virginia Beach VA 23452,Alicea Mobil Grupo
+VA,Muck Cross,Chuck kub WRJT387
+VA,Claypool hill,Claypool hill 550
+VA,Dismal Peak,Dismal Peak - 700
+VA,South Hill-Kerr-Gaston Lake,I85,Kerr,Gaston Lake
+VA,Snowville,Snowville725
+VA,Walker Mt. wash. co,Walker Mt.
+VA,Wintergreen,Wintergreen 625
+WA,Issaquah Alps in King County,Cougar Mountain
+WA,Fern Prairie,Fern Prairie 575
+WA,Discovery Bay,Oly-Comm1
+WA,Diamond Lake,POCRG 550 DIAMOND LAKE
+WA,Gravelly Beach,Steamboat 725
+WA,Lake Chelan,WRAK316 G6
+WA,North Prosser,wsmc468
+WI,Johnstown,Echo 1
+WI,Pine Bluff,Pine Bluff 600
+WI,Plum Lake,Plum Lake 600
+WI,Rib Mountain,Rib Mountain 600

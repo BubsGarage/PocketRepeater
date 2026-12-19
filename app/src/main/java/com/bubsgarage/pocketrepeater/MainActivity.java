@@ -625,7 +625,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         // [L] LISTS
         List<TermView.Row> ls = new ArrayList<>();
         ls.add(item(sL, 1, "Ham list (HearHam)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.ham.size()), HOT, c -> go("data")));
-        ls.add(item(sL, 2, "GMRS list (HearHam)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.gmrs.size()), HOT, c -> go("data")));
+        ls.add(item(sL, 2, "GMRS list (myGMRS)", SEC0, String.format(Locale.US, "[%,d]", Repeaters.gmrs.size()), HOT, c -> go("data")));
         ls.add(item(sL, 3, "Download fresh lists", SEC0, "[NET]", SUB, c -> confirm(
                 "Download the latest repeater lists from HearHam? Needs internet once; everything else works offline.",
                 this::downloadLists)));
@@ -2028,6 +2028,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         a.pressTok = SEC0;
         String where = r.hasLoc() && hasLoc() && !Double.isNaN(r.km) ? dist(r.km) + " " + Geo.compass(r.bearing) : r.mine ? "MINE" : "";
         String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
+        if (!r.accessTag().isEmpty()) extra += " [" + r.accessTag() + "]";
         int fit = fitFor(r);
         String flag = fit == FIT_NO ? "[NOT ON RADIO] " : txOutOfBand(r) ? "[! TX " + String.format(Locale.US, "%.3f", r.txHz() / 1e6) + "] "
                 : fit == FIT_RX_ONLY ? "[RX ONLY] " : "";
@@ -2124,7 +2125,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         } else if (Repeaters.ham.isEmpty() && Repeaters.gmrs.isEmpty()) {
             para(c, "No repeater list loaded. Use LISTS > Download fresh lists once while you have internet.", ALERT);
         } else if (gmrsMode() && Repeaters.gmrs.isEmpty()) {
-            para(c, "No GMRS list loaded. HearHam has GMRS lists for CA, OR, WA and ID: use LISTS > Download fresh lists.", ALERT);
+            para(c, "No GMRS list loaded. The built-in myGMRS list may be missing: reinstall PocketRepeater.", ALERT);
         } else {
             para(c, "Nothing found. Try a bigger radius, more bands, or turn FM only off.", DIM);
         }
@@ -3206,25 +3207,25 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     }
                 }
                 Repeaters.clearGmrs();
+                // the myGMRS list is built in; each HearHam state list comes from the last download, or the built-in copy
                 File gdir = new File(getFilesDir(), "gmrs");
+                Set<String> done = new HashSet<>();
                 File[] gf = gdir.listFiles((d, n) -> n.endsWith(".csv"));
-                if (gf != null && gf.length > 0) {
-                    for (File g : gf) {
-                        try (InputStream in = new FileInputStream(g)) {
-                            Repeaters.addGmrsCsv(in, g.getName().replace(".csv", ""));
-                        } catch (Exception e) {
-                            onLog("gmrs " + g.getName() + ": " + e);
-                        }
+                if (gf != null) for (File g : gf) {
+                    try (InputStream in = new FileInputStream(g)) {
+                        Repeaters.addGmrsCsv(in, g.getName().replace(".csv", ""));
+                        done.add(g.getName());
+                    } catch (Exception e) {
+                        onLog("gmrs " + g.getName() + ": " + e);
                     }
-                } else {
-                    String[] names = getAssets().list("gmrs");
-                    if (names != null) for (String n : names) {
-                        if (!n.endsWith(".csv")) continue;
-                        try (InputStream in = getAssets().open("gmrs/" + n)) {
-                            Repeaters.addGmrsCsv(in, n.replace(".csv", ""));
-                        } catch (Exception e) {
-                            onLog("gmrs " + n + ": " + e);
-                        }
+                }
+                String[] names = getAssets().list("gmrs");
+                if (names != null) for (String n : names) {
+                    if (!n.endsWith(".csv") || done.contains(n)) continue;
+                    try (InputStream in = getAssets().open("gmrs/" + n)) {
+                        Repeaters.addGmrsCsv(in, n.equals("mygmrs.csv") ? "myGMRS" : n.replace(".csv", ""));
+                    } catch (Exception e) {
+                        onLog("gmrs " + n + ": " + e);
                     }
                 }
                 onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
@@ -3313,13 +3314,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void buildData(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        pageHeader(rows, imgs, "REPEATER LISTS", "Offline data from HearHam.com");
+        pageHeader(rows, imgs, "REPEATER LISTS", "Offline data from HearHam.com and myGMRS.com");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         checkRow(c, "Ham list", String.format(Locale.US, "%,d", Repeaters.ham.size()), Repeaters.ham.isEmpty() ? ST_FAIL : ST_OK);
         c.add(text("  source: " + Repeaters.hamSource + "  ·  skipped " + Repeaters.hamSkipped, DIM));
         checkRow(c, "GMRS list", String.format(Locale.US, "%,d", Repeaters.gmrs.size()), Repeaters.gmrs.isEmpty() ? ST_INFO : ST_OK);
-        c.add(text("  " + fit("states: " + Repeaters.gmrsSource, W - 2), DIM));
+        c.add(text("  " + fit("from: " + Repeaters.gmrsSource, W - 2), DIM));
         c.add(blank());
         c.add(button(listsLoading ? "Working..." : "Download fresh lists", HOT, () -> confirm(
                 "Download the latest repeater lists from HearHam?", this::downloadLists)));
@@ -3343,8 +3344,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(text("  " + fit(r.city + " " + String.format(Locale.US, "%.3f,%.3f", r.lat, r.lon) + " " + r.mode, W - 2), DIM));
         }
         c.add(blank());
-        para(c, "Repeater data: HearHam.com, free for use in apps. If a repeater looks wrong here, "
-                + "it's wrong on HearHam too: fix it there.", DIM);
+        para(c, "Ham data: HearHam.com, free for use in apps. GMRS data: myGMRS.com (used with permission) and HearHam. "
+                + "GMRS repeaters are placed at their town's centre, so distances are approximate. "
+                + "ASK = permission required, MEMBERS / PAID = members only, TONE? = the tone isn't published: "
+                + "contact the owner. If a listing looks wrong, fix it at the source.", DIM);
         c.add(blank());
         frame(rows, c);
     }
@@ -3835,7 +3838,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "PocketRepeater · Hamer Radio Labs, from Bub's Garage.",
                         "",
                         "- Bluetooth protocol documented by Kyle Husmann's benlink and Ylian Saint-Hilaire's HTCommander (both Apache-2.0).",
-                        "- Repeater data from HearHam.com, which offers its list free for apps. Fix listings at the source.",
+                        "- Ham repeater data from HearHam.com, which offers its list free for apps. GMRS repeater data from myGMRS.com, used with permission. Fix listings at the source.",
                         "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
                         "",
                         "! Use at your own risk. Keep a backup: the app makes one every time it reads the radio.",

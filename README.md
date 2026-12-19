@@ -19,7 +19,7 @@
 
 ## What it does
 
-- **Finds repeaters offline.** HearHam's list of 21,000+ repeaters is built in.
+- **Finds repeaters offline.** HearHam's list of 21,000+ ham repeaters and myGMRS's 4,000 GMRS repeaters are built in.
   - Search near your phone's GPS, a grid square, lat/lon, or a town
   - 2M, 1.25M and 70CM, or **GMRS** (California, Oregon, Idaho), with a radius and an FM-only switch
   - Nearest first, with distance, direction, offset and tone
@@ -64,6 +64,7 @@ Download `PocketRepeater-<version>.apk` from the [latest release](https://github
 
 ```bash
 ./tools/update-repeaters.sh   # downloads HearHam's lists into the app
+./tools/import-mygmrs.py gmrs_repeaters.csv   # rebuilds the built-in GMRS list from a myGMRS export
 ./gradlew assembleDebug
 ```
 
@@ -71,6 +72,6 @@ Screenshots: `./tools/screenshots.sh` (phone on USB). Releasing: `./tools/releas
 
 ## Credits
 
-PocketRepeater is MIT licensed. The Bluetooth protocol was documented by [benlink](https://github.com/khusmann/benlink) and [HTCommander](https://github.com/Ylianst/HTCommander) (both Apache-2.0); repeater data comes from [HearHam.com](https://hearham.com). Details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+PocketRepeater is MIT licensed. The Bluetooth protocol was documented by [benlink](https://github.com/khusmann/benlink) and [HTCommander](https://github.com/Ylianst/HTCommander) (both Apache-2.0); ham repeater data comes from [HearHam.com](https://hearham.com) and GMRS repeater data from [myGMRS.com](https://mygmrs.com), used with permission (the myGMRS data is not covered by the MIT license). Details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup. You're responsible for transmitting only where your license allows.

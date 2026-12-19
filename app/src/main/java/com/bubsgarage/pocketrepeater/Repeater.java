@@ -2,11 +2,12 @@ package com.bubsgarage.pocketrepeater;
 
 import java.util.Locale;
 
-/** One repeater from the HearHam list (ham) or a HearHam GMRS state list. */
+/** One repeater from the HearHam list (ham), a HearHam GMRS state list or the myGMRS list. */
 final class Repeater {
     String call = "";
     String city = "";
     String mode = "";      // as listed, e.g. "FM", "DMR", "FM/Fusion"
+    String access = "";    // myGMRS: "Open System", "Permission Required", "Members Only (Paid)"..., "; tone unlisted"
     long outHz;            // what the radio listens on (repeater output)
     long offHz;            // TX = out + off
     int txTone;            // 0 none, under 6700 = DCS code, otherwise CTCSS x 100
@@ -23,7 +24,8 @@ final class Repeater {
 
     String key() {
         if (mine) return "M|" + id;
-        return (gmrs ? "G|" : "H|") + call + "|" + outHz;
+        // myGMRS has some same-name repeaters on one frequency in different towns
+        return (gmrs ? "G|" : "H|") + call + "|" + outHz + (access.isEmpty() ? "" : "|" + city);
     }
 
     boolean hasLoc() {
@@ -77,5 +79,14 @@ final class Repeater {
         String n = call.isEmpty() ? city : call;
         n = n.replaceAll("[^\\x20-\\x7E]", "").trim();
         return n.length() > 10 ? n.substring(0, 10) : n;
+    }
+
+    /** Short tag for the list: "" for open systems. */
+    String accessTag() {
+        String a = access.toLowerCase(Locale.US);
+        String t = a.contains("paid") ? "PAID" : a.contains("members") ? "MEMBERS" : a.contains("permission") ? "ASK"
+                : a.contains("react") ? "REACT" : a.contains("travel") ? "TRAVELERS" : "";
+        if (a.contains("tone unlisted")) t = t.isEmpty() ? "TONE?" : t + " TONE?";
+        return t;
     }
 }

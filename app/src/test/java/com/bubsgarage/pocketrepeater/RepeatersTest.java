@@ -266,4 +266,37 @@ public class RepeatersTest {
         assertFalse(Repeater.validName(""));
         assertFalse(Repeater.validName("CAFÉ"));
     }
+
+    /** The built-in myGMRS list: loads in full, tones and access come through, searches find San Diego county repeaters. */
+    @Test
+    public void builtInMyGmrsList() throws Exception {
+        Repeaters.clearGmrs();
+        try (java.io.InputStream in = new java.io.FileInputStream("app/src/main/assets/gmrs/mygmrs.csv")) {
+            Repeaters.addGmrsCsv(in, "myGMRS");
+        }
+        assertTrue(Repeaters.gmrs.size() > 3900);
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        int dcs = 0, paid = 0;
+        for (Repeater r : Repeaters.gmrs) {
+            assertEquals("GMRS", r.band());
+            assertEquals(5_000_000, r.offHz);
+            assertTrue(r.hasLoc());
+            keys.add(r.key());
+            if (r.txTone > 0 && r.txTone < 6700) dcs++;
+            if (r.accessTag().startsWith("PAID")) paid++;
+        }
+        assertTrue("keys mostly unique", keys.size() > Repeaters.gmrs.size() - 10);
+        assertTrue(dcs > 50);
+        assertTrue(paid > 100);
+        List<Repeater> near = Repeaters.search(true, new java.util.HashSet<>(), false, 33.143, -117.166, 50, 50);
+        assertTrue(near.size() >= 10);
+        boolean woodson = false;
+        for (Repeater r : near) if (r.call.equals("MT. WOODSON")) {
+            woodson = true;
+            assertEquals(16220, r.txTone);
+            assertEquals(16220, r.rxTone);
+        }
+        assertTrue(woodson);
+        Repeaters.clearGmrs();
+    }
 }
