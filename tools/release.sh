@@ -11,6 +11,7 @@ echo "== PocketRepeater $VER"
 # checks before anything changes
 [ -f keystore.properties ] || { echo "keystore.properties is missing (see RELEASING.md)"; exit 1; }
 [ -f LICENSE ] || { echo "LICENSE is missing"; exit 1; }
+[ -s app/src/main/assets/hearham.json ] || { echo "The built-in ham list is missing: run ./tools/update-repeaters.sh first"; exit 1; }
 grep -q "^## PocketRepeater $VER\$" CHANGELOG.md || { echo "CHANGELOG.md has no '## PocketRepeater $VER' entry"; exit 1; }
 if git rev-parse -q --verify "refs/tags/v$VER" >/dev/null || git ls-remote --exit-code --tags origin "v$VER" >/dev/null 2>&1; then
   echo "v$VER is already tagged. Bump versionCode and versionName in app/build.gradle first."; exit 1

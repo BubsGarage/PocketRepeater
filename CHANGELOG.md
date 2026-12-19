@@ -1,3 +1,7 @@
+## PocketRepeater 1.2.4
+
+- Put back the built-in repeater lists that were left out of 1.2.3, so a new install finds repeaters before its first download
+
 ## PocketRepeater 1.2.3
 
 - Open-UV5R-Mini: fixed connecting dropping after a few seconds (status 22). The radio asks to pair as soon as the phone connects, and turns it away unless pairing mode is on, so Android hung up. PocketRepeater now:

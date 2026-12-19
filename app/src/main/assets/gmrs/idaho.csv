@@ -1,0 +1,7 @@
+Name,Idaho GMRS Repeaters,,,,,,,,,,,
+icon,https://hearham.com/gmrscsv/GmrsTower.svg,,,,,,,,,,,
+,,,,,,,,,,,,
+url,callsign,city,latitude,longitude,mode,encode,decode,frequency,offset,description,active, 
+https://www.idahogmrs.com/garden-city-repeater.html,WSAP632,Garden City,43.6447,-116.2675,FM,D454N,D454N,462.575,5,Garden City GMRS repeater,TRUE,
+https://www.idahogmrs.com/meridian-repeater.html,WSAP632,Meridian,43.6033,-116.3593,FM,D311N,D311N,462.6,5,Meridian GMRS Repeater,TRUE,
+https://www.starhamradio.com/,N7COX,Star,43.6928,-116.494,FM,103.5,103.5,462.725,5,Star ham radio operators – GMRS repeater.,TRUE,
