@@ -1,7 +1,0 @@
-Name,Washington GMRS,,,,,,,,,,,
-icon,https://hearham.com/gmrscsv/GmrsTower.svg,,,,,,,,,,,
-,,,,,,,,,,,,
-url,callsign,city,latitude,longitude,mode,encode,decode,frequency,offset,description,active, 
-https://pocrg.org/pocrg-repeaters,,Newport,48.2117,-117.0823,FM,141.3,141.3,462.725,5,Cooks Mountain - Newport WA repeater. High mountain repeater with excellent local coverage.,TRUE,
-https://pocrg.org/pocrg-repeaters,,Cusick,48.3624,-117.2543,FM,141.3,141.3,462.55,5,Kalispel repeater in Cusick Washington.,TRUE,
-https://pocrg.org/pocrg-repeaters,,Ione,48.7373,-117.3745,FM,141.3,141.3,462.675,5,Ione repeater. Low level repeater. Mountainous area has broken coverage.,TRUE,

@@ -109,11 +109,19 @@ final class RadioLink {
             return false;
         }
         framing = -1;
+        descRetried = false;
         compactHint = false;
         mini = null;
         notifyChar = null;
         mtu = 23;
         readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        // a radio that asks for pairing on connect (Open-UV5R-Mini) holds the link while the passkey is typed: wait for it
+        long pairEnd = System.currentTimeMillis() + 90000;
+        while (!ready && gatt != null && readyLatch.getCount() > 0 && bonding(dev) && System.currentTimeMillis() < pairEnd) {
+            if (failReason.equals("timed out")) log("pairing in progress, waiting for the code to be typed");
+            failReason = "pairing didn't finish";
+            readyLatch.await(1000, TimeUnit.MILLISECONDS);
+        }
         if (!ready) {
             close();
             return false;
@@ -134,6 +142,27 @@ final class RadioLink {
         }
         return true;
     }
+
+    private static boolean bonding(BluetoothDevice dev) {
+        try {
+            return dev.getBondState() == BluetoothDevice.BOND_BONDING;
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    private static boolean bonded(BluetoothDevice dev) {
+        try {
+            return dev.getBondState() == BluetoothDevice.BOND_BONDED;
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    static final String PAIR_HELP = "the radio wants a paired phone. On the radio open MENU > BLUETOOTH > BT CHIRP and press 5 "
+            + "(it shows PAIRING ON), connect again, and type the 6-digit KEY the radio shows into the phone's pairing prompt";
+
+    private volatile boolean descRetried;
 
     void close() {
         ready = false;
@@ -375,6 +404,13 @@ final class RadioLink {
                 }
                 failReason = "disconnected (status " + status + ")";
                 log("disconnected (status " + status + ")");
+                // Open-UV5R-Mini asks to pair as soon as a phone connects; outside its pairing mode it refuses, and
+                // Android drops the link (usually status 22, sometimes 5, 19 or 61). Say what to do instead of a number.
+                if (!wasReady && notifyChar != null && !bonded(g.getDevice())
+                        && (status == 22 || status == 5 || status == 19 || status == 61 || status == 137)) {
+                    failReason = PAIR_HELP;
+                    log("the radio closed the link before pairing finished");
+                }
                 if (readyLatch != null) readyLatch.countDown();
                 try {
                     g.close();
@@ -446,10 +482,36 @@ final class RadioLink {
                 } catch (SecurityException e) {
                     log("pairing: " + e.getMessage());
                 }
-                failReason = "the radio wants a paired phone. On the radio turn on pairing (Open-UV5R-Mini: press 5 in BT CHIRP), "
-                        + (asked ? "type the code it shows in the pairing prompt, " : "pair it in Android's Bluetooth settings with the code it shows, ")
-                        + "then connect again";
+                failReason = PAIR_HELP + (asked ? "" : " (or pair it in Android's Bluetooth settings)");
                 log("needs pairing (status " + status + ")" + (asked ? "; pairing prompt started" : ""));
+                if (!descRetried && (asked || bonding(g.getDevice()))) {
+                    // the code is being typed: once paired, turn the replies on again on the same link
+                    descRetried = true;
+                    final BluetoothDevice dev = g.getDevice();
+                    new Thread(() -> {
+                        long end = System.currentTimeMillis() + 90000;
+                        try {
+                            while (bonding(dev) && System.currentTimeMillis() < end && gatt == g) Thread.sleep(300);
+                            if (bonded(dev) && gatt == g) {
+                                log("paired; turning on radio replies again");
+                                byte[] val = d.getCharacteristic() != null
+                                        && (d.getCharacteristic().getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                                        ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    g.writeDescriptor(d, val);
+                                } else {
+                                    d.setValue(val);
+                                    g.writeDescriptor(d);
+                                }
+                                return;
+                            }
+                        } catch (Exception e) {
+                            log("pairing: " + e.getMessage());
+                        }
+                        readyLatch.countDown();
+                    }).start();
+                    return;
+                }
             } else {
                 failReason = "couldn't turn on radio replies (status " + status + ")";
                 log(failReason);
