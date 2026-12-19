@@ -1323,6 +1323,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         opts.add("Swap with channel…");
         acts.add(() -> askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)));
         if (!ch.isEmpty()) {
+            opts.add("Edit (name, tones, frequency…)");
+            acts.add(() -> editChannel(i));
             opts.add("Rename…");
             acts.add(() -> renameChannel(i));
             opts.add("Replace with one of My repeaters…");
@@ -1377,7 +1379,153 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         showMessage(nameFor(r) + " goes in CH " + (i + 1) + " when you write", HOT);
     }
 
+    /** Edits one draft channel field by field; comes back here after each change until DONE. */
+    private void editChannel(int i) {
+        if (draft == null || i < 0 || i >= draft.size()) return;
+        Channel ch = draft.get(i);
+        boolean locked = ch.fixedFreq;
+        String none = "none";
+        String[] items = {
+                "Name        " + (ch.name().isEmpty() ? "(none)" : ch.name()),
+                "Receive     " + Channel.mhz(ch.rxHz) + (locked ? " (locked)" : ""),
+                "Transmit    " + (ch.txDisable ? "OFF (receive only)" : Channel.mhz(ch.txHz) + " " + ch.offset()),
+                "TX tone     " + (ch.txSub == 0 ? none : Channel.subAudio(ch.txSub)),
+                "RX tone     " + (ch.rxSub == 0 ? none : Channel.subAudio(ch.rxSub)),
+                "Power       " + ch.power(),
+                "Bandwidth   " + (ch.wide ? "wide" : "narrow"),
+                "Scan        " + (ch.scan ? "on" : "off"),
+        };
+        menuDialog("EDIT CH " + (i + 1), "Tap a setting to change it. Changes go to the radio when you write.", items, -1, "DONE", w -> {
+            switch (w) {
+                case 0:
+                    renameChannel(i, () -> editChannel(i));
+                    break;
+                case 1:
+                    if (locked) {
+                        showMessage("CH " + (i + 1) + "'s frequency is locked by the radio", ALERT);
+                        editChannel(i);
+                        break;
+                    }
+                    askMhz("RECEIVE", "The repeater's output, in MHz (what the radio listens on).", ch.rxHz, hz -> {
+                        long off = ch.txHz - ch.rxHz;
+                        ch.rxHz = hz;
+                        if (!ch.txDisable) ch.txHz = hz + off;   // keep the same offset
+                    }, i);
+                    break;
+                case 2:
+                    transmitMenu(i);
+                    break;
+                case 3:
+                    askTone("TX TONE", "The tone the radio sends to open the repeater: 100.0, D023, or blank for none.", ch.txSub,
+                            v -> ch.txSub = v, i);
+                    break;
+                case 4:
+                    askTone("RX TONE", "The tone the radio listens for (tone squelch): 100.0, D023, or blank for none.", ch.rxSub,
+                            v -> ch.rxSub = v, i);
+                    break;
+                case 5: {
+                    Proto.DevInfo d = devInfo;
+                    boolean med = d == null || d.supportMediumPower;
+                    String[] p = med ? new String[]{"High", "Medium", "Low"} : new String[]{"High", "Low"};
+                    int cur = ch.maxPower ? 0 : ch.medPower && med ? 1 : p.length - 1;
+                    menuDialog("POWER", null, p, cur, "BACK", k -> {
+                        ch.maxPower = k == 0;
+                        ch.medPower = med && k == 1;
+                        edited(i);
+                    });
+                    break;
+                }
+                case 6:
+                    ch.wide = !ch.wide;
+                    edited(i);
+                    break;
+                case 7:
+                    ch.scan = !ch.scan;
+                    edited(i);
+                    break;
+                default:
+                    break;
+            }
+        });
+    }
+
+    private void edited(int i) {
+        lastMoved = i;
+        render(false);
+        editChannel(i);
+    }
+
+    private void transmitMenu(int i) {
+        Channel ch = draft.get(i);
+        String[] opts = {"Transmit ON, same as receive (simplex)", "Transmit ON, +5 MHz (GMRS / 70cm style)",
+                "Transmit ON, -0.6 MHz (2m style)", "Transmit ON, +0.6 MHz (2m style)", "Transmit ON, type the frequency…",
+                "Transmit OFF (receive only)"};
+        menuDialog("TRANSMIT", "Now: " + (ch.txDisable ? "off" : Channel.mhz(ch.txHz) + " (" + ch.offset() + ")"), opts, -1, "BACK", k -> {
+            if (k == 5) {
+                ch.txDisable = true;
+                edited(i);
+                return;
+            }
+            if (k == 4) {
+                askMhz("TRANSMIT", "The repeater's input, in MHz (what the radio transmits on).", ch.txDisable ? ch.rxHz : ch.txHz, hz -> {
+                    ch.txHz = hz;
+                    ch.txDisable = false;
+                }, i);
+                return;
+            }
+            long[] off = {0, 5_000_000, -600_000, 600_000};
+            ch.txHz = ch.rxHz + off[k];
+            ch.txDisable = false;
+            edited(i);
+        });
+    }
+
+    private void askMhz(String title, String info, long now, java.util.function.LongConsumer set, int i) {
+        textDialog(title, info, now > 0 ? Channel.mhz(now) : "", false, v -> {
+            long hz;
+            try {
+                hz = Math.round(Double.parseDouble(v.trim()) * 1e6);
+            } catch (NumberFormatException e) {
+                showMessage("Type the frequency in MHz, like 462.675", ALERT);
+                return false;
+            }
+            boolean ok = false;
+            for (Proto.Band b : radioBands) if (b.has(hz)) ok = true;
+            if (radioBands.isEmpty()) ok = hz >= 18_000_000 && hz <= 1_000_000_000;
+            if (!ok) {
+                showMessage(Channel.mhz(hz) + " is outside what this radio can tune", ALERT);
+                return false;
+            }
+            set.accept(hz);
+            edited(i);
+            return true;
+        });
+    }
+
+    private void askTone(String title, String info, int now, java.util.function.IntConsumer set, int i) {
+        textDialog(title, info, Channel.subAudio(now), false, v -> {
+            String t = v.trim();
+            int code = t.isEmpty() || t.equalsIgnoreCase("none") || t.equalsIgnoreCase("off") ? 0 : Repeaters.toneCode(
+                    t.matches("(?i)\\d{3}") && !t.contains(".") && Integer.parseInt(t) < 67 ? "D" + t : t);
+            if (!t.isEmpty() && code == 0 && !t.equalsIgnoreCase("none") && !t.equalsIgnoreCase("off")) {
+                showMessage("Use a CTCSS tone like 100.0 or a DCS code like D023", ALERT);
+                return false;
+            }
+            if (code > 0 && code < 6700 && Arrays.binarySearch(Uv5rMini.DCS, code) < 0) {
+                showMessage("D" + String.format(Locale.US, "%03d", code) + " isn't a standard DCS code", ALERT);
+                return false;
+            }
+            set.accept(code);
+            edited(i);
+            return true;
+        });
+    }
+
     private void renameChannel(int i) {
+        renameChannel(i, null);
+    }
+
+    private void renameChannel(int i, Runnable after) {
         Channel ch = draft.get(i);
         textDialog("CHANNEL NAME", "CH " + (i + 1) + ". Up to 10 characters, shown on the radio. Blank = no name.",
                 ch.name(), false, v -> {
@@ -1389,6 +1537,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     }
                     ch.setName(n);
                     render(false);
+                    if (after != null) after.run();
                     return true;
                 });
     }

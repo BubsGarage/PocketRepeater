@@ -1,3 +1,9 @@
+## PocketRepeater 1.3.1
+
+- Channel editor: tap a channel, then "Edit" to change its name, receive and transmit frequencies, TX and RX tones, power, bandwidth and scan
+  - Transmit can be turned back on for a receive-only channel, with quick choices for simplex, +5 MHz, -0.6 and +0.6 MHz
+  - Tones are typed as 100.0 or D023; frequencies are checked against what the radio can tune
+
 ## PocketRepeater 1.3.0
 
 - GMRS finder: about 4,000 GMRS repeaters from myGMRS.com are now built in (used with permission), so it works nationwide. Before, it had only a handful from HearHam.
