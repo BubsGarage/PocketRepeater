@@ -1,3 +1,7 @@
+## PocketRepeater 1.4.2
+
+- Open-UV5R-Mini: 12-character channel names whose 10th character is a space (like "Hou Emerg Ct") are now kept as they are. Before, writing the radio would have shortened them to 10 characters. Found from a tester's read log: reading already worked, and writing hadn't been tried yet
+
 ## PocketRepeater 1.4.1
 
 - RADIO > Create a backup: reads the whole radio, saves a backup in the app, then offers to save a copy to a file (Downloads, Drive...)

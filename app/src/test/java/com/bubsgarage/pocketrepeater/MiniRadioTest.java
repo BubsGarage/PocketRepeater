@@ -563,4 +563,25 @@ public class MiniRadioTest {
         assertFalse(m.unlock());
         assertNull(m.handle(Proto.decode(Proto.getDevInfo())));
     }
+
+    /** Open-UV5R-Mini's 12-character names, from a tester's radio: unchanged channels write back exactly. */
+    @Test
+    public void twelveCharacterNamesKept() {
+        String[] recs = {  // ch 154 "Hou Emerg Ct", 197 "TomFire 2 MA", 249 "EMS 4 ESD 11"
+                "00 40 68 14 00 40 62 14 0b 04 0b 04 00 00 00 04 ff ff ff ff 48 6f 75 20 45 6d 65 72 67 20 43 74",
+                "00 80 42 15 00 80 42 15 00 00 00 00 00 00 00 04 ff ff ff ff 54 6f 6d 46 69 72 65 20 32 20 4d 41",
+                "50 12 33 45 50 12 83 45 65 00 65 00 00 00 00 44 ff ff ff ff 45 4d 53 20 34 20 45 53 44 20 31 31"};
+        for (String h : recs) {
+            byte[] r = Bits.fromHex(h.replace(" ", ""));
+            assertEquals(32, r.length);
+            Channel c = Uv5rMini.toChannel(5, r, false);
+            assertArrayEquals(h, r, Uv5rMini.fromChannel(c, r));
+            assertTrue(c.name().length() <= 10);
+        }
+        // renaming still replaces it
+        byte[] r = Bits.fromHex(recs[0].replace(" ", ""));
+        Channel c = Uv5rMini.toChannel(5, r, false);
+        c.setName("HOUSTON");
+        assertEquals("HOUSTON", Uv5rMini.name(Uv5rMini.fromChannel(c, r)));
+    }
 }

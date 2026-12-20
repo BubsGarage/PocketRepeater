@@ -216,7 +216,9 @@ final class Uv5rMini {
         r[15] = (byte) ((r[15] & ~0x44) | (c.wide ? 0 : 0x40) | (c.scan ? 0x04 : 0));
         String old = had ? name(base) : "";
         String nm = c.name();
-        boolean keepName = had && (old.equals(nm) || (old.length() > 10 && nm.length() == 10 && old.startsWith(nm)));
+        // the app holds 10 characters; a longer radio name (Open-UV5R-Mini allows 12) is kept while its first 10 are unchanged,
+        // even when the 10th is a space the app trimmed ("Hou Emerg Ct" shows as "Hou Emerg")
+        boolean keepName = had && (old.equals(nm) || (old.length() > 10 && old.substring(0, 10).trim().equals(nm)));
         if (!keepName) {
             byte[] nb = nm.getBytes(StandardCharsets.US_ASCII);
             for (int i = 0; i < 12; i++) r[20 + i] = i < nb.length ? nb[i] : (byte) 0xFF;
