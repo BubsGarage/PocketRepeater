@@ -1,3 +1,10 @@
+## PocketRepeater 1.4.3
+
+- Channels > Rearrange / edit > Add FRS/GMRS channels: puts FRS 1-22 and/or the GMRS repeater channels 15R-22R (+5 MHz) in the first empty slots
+  - FRS 8-14 go in narrow at low power (half a watt is the limit there); the rest go in wide at high power
+  - Repeater channels have no tone: add the repeater's tone with Edit
+  - Radios with the channels built in (like the UV-5G Mini) say so instead
+
 ## PocketRepeater 1.4.2
 
 - Open-UV5R-Mini: 12-character channel names whose 10th character is a space (like "Hou Emerg Ct") are now kept as they are. Before, writing the radio would have shortened them to 10 characters. Found from a tester's read log: reading already worked, and writing hadn't been tried yet

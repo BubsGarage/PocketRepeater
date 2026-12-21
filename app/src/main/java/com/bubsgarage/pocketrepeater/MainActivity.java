@@ -1083,6 +1083,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
                         n > 0 ? HOT : DIM, this::writeEdits));
                 c.add(button("Set power for all", SEC0, this::powerForAll));
+                c.add(button("Add FRS/GMRS channels", SEC0, this::addStandardChannels));
                 c.add(button("Discard changes", SEC0, () -> {
                     if (changedCount() == 0) {
                         endEdit();
@@ -1311,6 +1312,44 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         menuDialog("PUT IN CH " + (i + 1), "Pick one of your repeaters.", items, -1, "CANCEL", w -> {
             if (w == list.size()) openForm(null, i);
             else placeRepeater(i, list.get(w));
+        });
+    }
+
+    /** Fills the first empty slots of the draft with the standard FRS/GMRS channels. */
+    private void addStandardChannels() {
+        if (draft == null) return;
+        Proto.DevInfo d = devInfo;
+        if (d != null && d.gmrs) {
+            showMessage("This radio already has the FRS/GMRS channels built in", DIM);
+            return;
+        }
+        String[] opts = {"Channels 1-22 (FRS/GMRS simplex)", "Repeater channels 15R-22R (+5 MHz)", "Both (30 channels)"};
+        menuDialog("ADD FRS/GMRS CHANNELS", "They go in the first empty channels, in order. 8-14 go in narrow at low power "
+                + "(half a watt is the limit there). Repeater channels have no tone: add it with Edit.", opts, -1, "CANCEL", k -> {
+            List<StandardChannels.Ch> add = new ArrayList<>();
+            if (k != 1) add.addAll(StandardChannels.simplex());
+            if (k != 0) add.addAll(StandardChannels.repeaters());
+            List<Integer> free = new ArrayList<>();
+            for (int i = 0; i < draft.size(); i++) {
+                Channel ch = draft.get(i);
+                if (ch.isEmpty() && !ch.fixedFreq) free.add(i);
+            }
+            if (free.size() < add.size()) {
+                showMessage("Needs " + add.size() + " empty channels; this group has " + free.size()
+                        + ". Clear some or pick a smaller set.", ALERT);
+                return;
+            }
+            for (int j = 0; j < add.size(); j++) {
+                StandardChannels.Ch s = add.get(j);
+                int i = free.get(j);
+                Channel ch = draft.get(i);
+                ch.programPlain(s.name, s.rxHz, s.txHz, s.wide, s.power);
+                ch.id = i;
+            }
+            lastMoved = free.get(0);
+            render(false);
+            showMessage(add.size() + " channels go in CH " + (free.get(0) + 1) + "-" + (free.get(add.size() - 1) + 1)
+                    + " when you write", HOT);
         });
     }
 
@@ -3952,6 +3991,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Repeaters the radio can't tune are marked [NOT ON RADIO] and left out. Channels the radio has locked (like a GMRS radio's built-in channels) are skipped.",
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
+                        "- FRS/GMRS: RADIO > Channels > Rearrange / edit > Add FRS/GMRS channels puts channels 1-22 and/or the repeater channels 15R-22R in the first empty slots.",
                         "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
                                 + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",
                         "- The repeater lists are stored in the phone. CONFIG > Update ham list downloads HearHam's latest now and then.",

@@ -125,6 +125,28 @@ final class Channel {
         setName(name == null || name.trim().isEmpty() ? r.channelName() : name.trim());
     }
 
+    /** Turns this slot into a plain channel: no tones, scan on. Used for the standard FRS/GMRS channels. */
+    void programPlain(String name, long rx, long tx, boolean wideBand, String power) {
+        rxMod = 0;
+        txMod = 0;
+        rxHz = rx;
+        txHz = tx;
+        txSub = 0;
+        rxSub = 0;
+        wide = wideBand;
+        maxPower = "H".equals(power);
+        medPower = "M".equals(power);
+        scan = true;
+        talkAround = false;
+        sign = true;
+        txDisable = false;
+        mute = false;
+        fixedFreq = false;
+        fixedBandwidth = false;
+        fixedTxPower = false;
+        setName(name);
+    }
+
     /** Turns this slot into an empty channel (what the radio stores for an unused slot). */
     void clear() {
         rxMod = 0;
