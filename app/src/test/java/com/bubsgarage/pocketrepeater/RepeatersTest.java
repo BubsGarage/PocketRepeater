@@ -191,8 +191,10 @@ public class RepeatersTest {
         // custom name from the rename screen
         c.program(r, "PALOMAR MT", "H", false, false);
         assertEquals("PALOMAR MT", Channel.decode(c.encode(), 0, 25).name());
-        c.program(r, "  ", "H", false, false);           // blank -> callsign
-        assertEquals("W6NTC", Channel.decode(c.encode(), 0, 25).name());
+        c.program(r, "  ", "H", false, false);           // blank -> no name ("No name" naming)
+        assertEquals("", c.name());
+        c.program(r, null, "H", false, false);           // null -> callsign
+        assertEquals("W6NTC", c.name());
     }
 
     /** HearHam's real GMRS files: three lines of preamble before the headings, DPL tones, TRUE/FALSE active. */

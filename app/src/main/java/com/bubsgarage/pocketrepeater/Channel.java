@@ -122,7 +122,7 @@ final class Channel {
         fixedFreq = false;
         fixedBandwidth = false;
         fixedTxPower = false;
-        setName(name == null || name.trim().isEmpty() ? r.channelName() : name.trim());
+        setName(name == null ? r.channelName() : name.trim());   // "" = no name
     }
 
     /** Turns this slot into a plain channel: no tones, scan on. Used for the standard FRS/GMRS channels. */

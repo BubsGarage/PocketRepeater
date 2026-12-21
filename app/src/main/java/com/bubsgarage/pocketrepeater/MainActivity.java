@@ -2264,9 +2264,40 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     /** The name this repeater gets on the radio: the user's pick, or the callsign. */
+    static final String KEY_NAMING = "naming";   // "call" (default), "auto" (town + band) or "none"
+
+    private String naming() {
+        return prefs.getString(KEY_NAMING, "call");
+    }
+
+    /** The name a repeater gets on the radio: the user's own name for it, or the one the naming choice makes. */
     private String nameFor(Repeater r) {
         String n = names.getString(r.key(), "");
-        return Repeater.validName(n) ? n.trim() : r.channelName();
+        return Repeater.validName(n) ? n.trim() : defaultName(r);
+    }
+
+    private String defaultName(Repeater r) {
+        switch (naming()) {
+            case "none":
+                return "";
+            case "auto": {
+                String a = AutoName.name(r.city, r.band());
+                return a.isEmpty() ? r.channelName() : a;
+            }
+            default:
+                return r.channelName();
+        }
+    }
+
+    private void pickNaming() {
+        String[] opts = {"Callsign (as listed)", "Auto: town + band (ESCNDDO 2M)", "No name"};
+        String[] keys = {"call", "auto", "none"};
+        int cur = Arrays.asList(keys).indexOf(naming());
+        menuDialog("CHANNEL NAMES", "For repeaters you haven't named yourself. A name you give one (tap it below) always wins.",
+                opts, cur, "CANCEL", k -> {
+                    prefs.edit().putString(KEY_NAMING, keys[k]).apply();
+                    render(false);
+                });
     }
 
     private boolean customName(Repeater r) {
@@ -2276,7 +2307,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void rename(Repeater r) {
         String cur = customName(r) ? nameFor(r) : "";
         textDialog("CHANNEL NAME", r.call + " " + r.freq() + " · " + r.place()
-                        + ". Up to 10 characters, shown on the radio. Leave blank to use " + r.channelName() + ".",
+                        + ". Up to 10 characters, shown on the radio. Leave blank to use "
+                        + (defaultName(r).isEmpty() ? "no name" : defaultName(r)) + ".",
                 cur, false, v -> {
                     String n = v.trim();
                     if (n.isEmpty()) {
@@ -2531,7 +2563,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(blank());
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
         if (hasGroups()) c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
-        para(c, "Tap a channel below to rename it before writing.", DIM);
+        String nm = naming().equals("auto") ? "AUTO (town + band)" : naming().equals("none") ? "NONE" : "CALLSIGN";
+        c.add(button("Names: " + nm + " (change)", HOT, this::pickNaming));
+        para(c, "Tap a channel below to give it your own name before writing.", DIM);
         c.add(button("Start at channel " + start + " (view group)", HOT, () -> {
             if (channels.isEmpty()) showMessage("Read the radio first", ALERT);
             else go("pickstart");
@@ -2561,7 +2595,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (i > 0) c.add(blank());
             boolean custom = customName(r);
             TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", id + 1), HOT)
-                    .add(pad(nameFor(r), 10) + " ", custom ? HOT : HrlTheme.sec(i), true)
+                    .add(pad(nameFor(r).isEmpty() ? "(no name)" : nameFor(r), 10) + " ", custom ? HOT : HrlTheme.sec(i), true)
                     .add(r.freq(), SEC0, false).add(rxo ? " RX" : "   ", ALERT, true)
                     .add(" [NAME]", DIM, false);
             pr.tap = col -> rename(r);
@@ -3991,6 +4025,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Repeaters the radio can't tune are marked [NOT ON RADIO] and left out. Channels the radio has locked (like a GMRS radio's built-in channels) are skipped.",
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
+                        "- NAMES: on the Push page, Names picks callsign, AUTO (town + band, like ESCNDDO 2M or SMARCOS 70) or no name. A name you type for a repeater always wins.",
                         "- FRS/GMRS: RADIO > Channels > Rearrange / edit > Add FRS/GMRS channels puts channels 1-22 and/or the repeater channels 15R-22R in the first empty slots.",
                         "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
                                 + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",

@@ -1,3 +1,10 @@
+## PocketRepeater 1.4.4
+
+- Auto names: on the Push page, Names can be Callsign (as before), Auto or No name
+  - Auto uses the repeater's town and band, shortened to fit the radio: ESCNDDO 2M, SMARCOS 70, LA 2M, SLO 70, SANTEE GM
+  - The band always fits at the end (2M, 70, 220, 6M, 10M, 33, GM for GMRS)
+  - A name you type for a repeater always wins
+
 ## PocketRepeater 1.4.3
 
 - Channels > Rearrange / edit > Add FRS/GMRS channels: puts FRS 1-22 and/or the GMRS repeater channels 15R-22R (+5 MHz) in the first empty slots
