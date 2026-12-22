@@ -3,6 +3,9 @@
 - Radio handoff: connecting to a Bluetooth radio now asks PocketPacket and PocketHF to let go of it first,
   so there's no more force stopping. If the other app is in the middle of something, you're asked
   before it's cut off. All the apps need this update for it to work between them.
+- Fixed connecting right after pairing: a slow first answer could make PocketRepeater pick the wrong
+  command format ("compact"), and then the radio wouldn't read
+- If the radio turns away a saved pairing (status 19), PocketRepeater now says how to pair again
 - PocketRepeater won't hand the radio over while it's writing channels
 - If the radio can't be reached, there's a shortcut to Android's app settings, for when an app that
   isn't one of these has it.

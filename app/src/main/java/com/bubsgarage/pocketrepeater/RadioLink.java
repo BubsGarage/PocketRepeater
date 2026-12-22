@@ -77,6 +77,7 @@ final class RadioLink {
      */
     private volatile int framing = -1;
     private volatile boolean compactHint;
+    private volatile boolean standardSeen;       // a standard reply came in while a compact layout was being tried
     private static final String[] FRAMING_NAMES = {"cmd16-be", "group+cmd8", "cmd8", "cmd16-le", "group+cmd16-be", "group+cmd16-le"};
 
     String framingName() {
@@ -133,6 +134,7 @@ final class RadioLink {
         framing = -1;
         descRetried = false;
         compactHint = false;
+        standardSeen = false;
         mini = null;
         notifyChar = null;
         mtu = 23;
@@ -184,6 +186,9 @@ final class RadioLink {
     static final String PAIR_HELP = "the radio wants a paired phone. On the radio open MENU > BLUETOOTH > BT CHIRP and press 5 "
             + "(it shows PAIRING ON), connect again, and type the 6-digit KEY the radio shows into the phone's pairing prompt";
 
+    static final String REPAIR_HELP = "the radio turned this phone away, so its saved pairing is probably no good. In Android's "
+            + "Bluetooth settings, Forget the radio. Then choose Pairing in the radio's menu and connect here again";
+
     private volatile boolean descRetried;
 
     void close() {
@@ -208,6 +213,10 @@ final class RadioLink {
      * the compact layouts only if the radio stays silent or sends the compact tell-tale FF 01 80 02 01.
      */
     private boolean negotiate() throws InterruptedException {
+        // A first-time pairing: the radio stays quiet until the prompt is answered, so don't take that for a "no".
+        BluetoothGatt g = gatt;
+        long pairEnd = System.currentTimeMillis() + 60000;
+        while (ready && g != null && bonding(g.getDevice()) && System.currentTimeMillis() < pairEnd) Thread.sleep(300);
         Proto.Msg m = request(Proto.getDevInfo(), 2500);
         if (m != null && !compactHint) return true;
         log(compactHint ? "radio answered in the compact BLE format; trying its layouts"
@@ -216,6 +225,14 @@ final class RadioLink {
             framing = v;
             log("trying compact layout " + FRAMING_NAMES[v]);
             m = request(Proto.getDevInfo(), 2000);
+            if (standardSeen) {
+                // a late answer to the standard format: that's the one this radio speaks
+                framing = -1;
+                compactHint = false;
+                log("the radio answers the standard format after all");
+                m = request(Proto.getDevInfo(), 4000);
+                return m != null;
+            }
             if (m != null && m.status() == Proto.OK) {
                 log("using compact layout " + FRAMING_NAMES[v]);
                 return true;
@@ -432,6 +449,8 @@ final class RadioLink {
                         && (status == 22 || status == 5 || status == 19 || status == 61 || status == 137)) {
                     failReason = PAIR_HELP;
                     log("the radio closed the link before pairing finished");
+                } else if (!wasReady && status == 19 && bonded(g.getDevice())) {
+                    failReason = REPAIR_HELP;
                 }
                 if (readyLatch != null) readyLatch.countDown();
                 try {
@@ -575,7 +594,10 @@ final class RadioLink {
         if (!INDICATE.equals(c.getUuid())) return;
         log("RX " + Bits.hex(value));
         Proto.Msg m = compactDecode(value);
-        if (m == null) m = Proto.decode(value);
+        if (m == null) {
+            m = Proto.decode(value);
+            if (m != null && framing >= 0 && m.reply && m.command == Proto.CMD_GET_DEV_INFO) standardSeen = true;
+        }
         if (m != null) inbox.offer(m);
     }
 
