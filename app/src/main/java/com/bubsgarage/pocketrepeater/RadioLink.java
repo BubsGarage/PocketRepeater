@@ -38,7 +38,8 @@ final class RadioLink {
     private final Context ctx;
     private final Listener listener;
 
-    private BluetoothGatt gatt;
+    private volatile BluetoothGatt gatt;
+    private volatile String address = "";
     private BluetoothGattCharacteristic writeChar;
     private volatile boolean ready;
     private volatile String failReason;
@@ -91,6 +92,26 @@ final class RadioLink {
         return ready;
     }
 
+    /** Connected, or trying to be. */
+    boolean holding() {
+        return gatt != null;
+    }
+
+    String address() {
+        return address;
+    }
+
+    /** Another HRL app wants the radio: close, and wake up a connect() that's still waiting. */
+    void giveUp() {
+        failReason = "another app took the radio";
+        close();
+        CountDownLatch l = readyLatch;
+        if (l != null) l.countDown();
+        synchronized (stream) {
+            stream.notifyAll();
+        }
+    }
+
     String failReason() {
         return failReason;
     }
@@ -103,6 +124,7 @@ final class RadioLink {
         readyLatch = new CountDownLatch(1);
         deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
         log("connecting to " + deviceName + " (" + dev.getAddress() + ")");
+        address = dev.getAddress();
         gatt = dev.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE);
         if (gatt == null) {
             failReason = "connectGatt failed";

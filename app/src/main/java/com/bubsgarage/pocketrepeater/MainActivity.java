@@ -227,6 +227,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         Logos.load(this);
         link = new RadioLink(this, this);
+        RadioHandoff.setHolder(handoff);
         File[] old = Backup.list(this);
         if (old.length > 0) lastBackup = old[0];
         loadLists();
@@ -281,6 +282,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         stopScan();
         stopGps();
         link.close();
+        RadioHandoff.clearHolder(handoff);
         worker.shutdownNow();
         loader.shutdownNow();
         super.onDestroy();
@@ -312,6 +314,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        RadioHandoff.setScreen(t -> {
+            showMessage(t, ALERT);
+            if (!booting) render(false);
+        });
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
@@ -331,6 +337,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     @Override
     protected void onPause() {
+        RadioHandoff.setScreen(null);
         handler.removeCallbacks(tick);
         super.onPause();
     }
@@ -730,7 +737,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(button("Disconnect", SEC0, this::disconnect));
             c.add(blank());
         } else {
-            para(c, "1. Close the radio's own app (BTECH, Baofeng OLA...): one app at a time can talk to the radio.", SEC0);
+            para(c, "1. Close the radio's own app (BTECH, Baofeng OLA...): one app at a time can talk to the radio. PocketPacket and PocketHF let go by themselves.", SEC0);
             para(c, "2. Make sure the radio's Bluetooth is on.", SEC0);
             para(c, "3. Scan, then tap your radio. It reads the radio and saves a backup right away.", SEC0);
             c.add(blank());
@@ -859,12 +866,64 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         return false;
     }
 
+    /** Lets the other HRL apps take the Bluetooth radio (RadioHandoff). */
+    private final RadioHandoff.Holder handoff = new RadioHandoff.Holder() {
+        @Override
+        public boolean holding() {
+            return link.holding();
+        }
+
+        @Override
+        public String address() {
+            return link.address();
+        }
+
+        @Override
+        public String name() {
+            return link.deviceName;
+        }
+
+        @Override
+        public String busy() {
+            String b = busy;
+            if (b == null) return null;
+            return b.startsWith("Connecting") ? "connecting" : "reading the radio";
+        }
+
+        /** Only reading and connecting are safe to cut off. Anything else may be part of a write. */
+        @Override
+        public boolean locked() {
+            String b = busy;
+            return b != null && !b.startsWith("Reading") && !b.startsWith("Connecting");
+        }
+
+        @Override
+        public void release(android.content.Context c) {
+            link.giveUp();
+            devInfo = null;
+            htStatus = null;
+            refresh();
+        }
+    };
+
     private void connect(BluetoothDevice d) {
         if (busy != null) {
             showMessage("Busy: " + busy, ALERT);
             return;
         }
         stopScan();
+        setBusy("Getting the radio...");
+        RadioHandoff.claim(this, d.getAddress(), d.getName(), () -> {
+            setBusy(null);
+            if (!isFinishing() && !isDestroyed()) connectNow(d);
+        }, why -> {
+            setBusy(null);
+            showMessage(why == null ? "Not connected" : why, why == null ? DIM : ALERT);
+            refresh();
+        });
+    }
+
+    private void connectNow(BluetoothDevice d) {
         setBusy("Connecting to " + (d.getName() != null ? d.getName() : d.getAddress()) + "...");
         render(false);
         worker.execute(() -> {
@@ -875,7 +934,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     readAll();
                 } else {
                     setBusy(null);
-                    showMessage("Couldn't connect: " + link.failReason() + ". Close the radio's own app and try again.", ALERT);
+                    String why = "Couldn't connect: " + link.failReason();
+                    showMessage(why, ALERT);
+                    // not when the reason is already known (pairing, the Mini's menu setting, or a handoff)
+                    if (why.contains("timed out") || why.contains("(status ") || why.contains("connectGatt")) {
+                        runOnUiThread(() -> RadioHandoff.offerAppSettings(this, why));
+                    }
                 }
             } catch (InterruptedException ignored) {
             } finally {

@@ -1,3 +1,12 @@
+## PocketRepeater 1.5.0
+
+- Radio handoff: connecting to a Bluetooth radio now asks PocketPacket and PocketHF to let go of it first,
+  so there's no more force stopping. If the other app is in the middle of something, you're asked
+  before it's cut off. All the apps need this update for it to work between them.
+- PocketRepeater won't hand the radio over while it's writing channels
+- If the radio can't be reached, there's a shortcut to Android's app settings, for when an app that
+  isn't one of these has it.
+
 ## PocketRepeater 1.4.4
 
 - Auto names: on the Push page, Names can be Callsign (as before), Auto or No name
