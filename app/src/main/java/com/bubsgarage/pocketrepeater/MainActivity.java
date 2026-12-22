@@ -95,6 +95,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     static final String PREFS = "pocketrepeater";
     static final String KEY_THEME = HrlTheme.KEY_THEME;
     static final String KEY_CRT = "crt";
+    static final String KEY_LAST_ADDR = "lastRadioAddr", KEY_LAST_NAME = "lastRadioName";
     static final String KEY_UNITS = "units";        // "mi" or "km"
     static final String KEY_POWER = "power";        // "H", "M", "L"
     static final String KEY_TSQL = "tsql";
@@ -809,6 +810,23 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT_ON);
             return;
         }
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
+        // A radio that's connected to another app doesn't show up in a scan, so get it free first.
+        setBusy("Getting the radio...");
+        RadioHandoff.claim(this, prefs.getString(KEY_LAST_ADDR, ""), prefs.getString(KEY_LAST_NAME, ""), () -> {
+            setBusy(null);
+            if (!isFinishing() && !isDestroyed()) scanNow(a);
+        }, why -> {
+            setBusy(null);
+            showMessage(why == null ? "Scan cancelled" : why, why == null ? DIM : ALERT);
+            refresh();
+        });
+    }
+
+    private void scanNow(BluetoothAdapter a) {
         scanner = a.getBluetoothLeScanner();
         if (scanner == null) {
             showMessage("Bluetooth LE scanner not available", ALERT);
@@ -823,7 +841,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (scanning) {
                 stopScan();
                 render(false);
-                showMessage(found.isEmpty() ? "No Bluetooth devices found. Is the radio's Bluetooth on?" : "Scan done. Tap your radio.",
+                showMessage(found.isEmpty() ? "No Bluetooth devices found. Is the radio's Bluetooth on?"
+                        : "Scan done. Tap your radio. Not listed? Another app may be connected to it.",
                         found.isEmpty() ? ALERT : HOT);
             }
         }, 8000);
@@ -930,6 +949,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             try {
                 if (link.connect(d, 15000)) {
                     setBusy(null);
+                    prefs.edit().putString(KEY_LAST_ADDR, d.getAddress()).putString(KEY_LAST_NAME, link.deviceName).apply();
                     showMessage("Connected to " + link.deviceName, STN);
                     readAll();
                 } else {

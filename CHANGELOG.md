@@ -7,6 +7,7 @@
   command format ("compact"), and then the radio wouldn't read
 - If the radio turns away a saved pairing (status 19), PocketRepeater now says how to pair again
 - PocketRepeater won't hand the radio over while it's writing channels
+- Scanning frees the radio from the other apps first, because a connected radio doesn't show up in a scan.
 - If the radio can't be reached, there's a shortcut to Android's app settings, for when an app that
   isn't one of these has it.
 
