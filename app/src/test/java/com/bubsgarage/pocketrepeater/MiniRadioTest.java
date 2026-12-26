@@ -584,4 +584,33 @@ public class MiniRadioTest {
         c.setName("HOUSTON");
         assertEquals("HOUSTON", Uv5rMini.name(Uv5rMini.fromChannel(c, r)));
     }
+
+    /** A channel the app can't rebuild exactly is locked and left alone; the rest can still be written. */
+    @Test
+    public void oddChannelIsKeptAndOthersStillWrite() throws Exception {
+        FakeMini f = new FakeMini(Uv5rMini.IDENT_COLOR);
+        byte[] good = chirpRec(146.73, 146.13, 0, 1072, "PALOMAR 2M");
+        byte[] odd = chirpRec(147.0, 147.0, 0, 0, "ODD");
+        odd[8] = 0x00;          // tone word 0x0100: a DCS index past the table, which the app can't show
+        odd[9] = 0x01;
+        f.put(0, good);
+        f.put(1, odd);
+        MiniRadio m = new MiniRadio(f, "UV-5R Mini");
+        assertTrue(m.unlock());
+        assertFalse(m.readChannel(0, false).fixedFreq);
+        Channel co = m.readChannel(1, false);
+        assertEquals(1, m.encoderErrors);
+        assertTrue(co.fixedFreq);
+        assertTrue(m.isKept(1));
+        assertFalse(m.writeChannel(co));       // never written
+        Channel n = new Channel();
+        n.id = 5;
+        n.clear();
+        n.program(rep(445.68, -5, 107.2), "PALOMAR 70", "H", false, false);
+        assertTrue(m.writeChannel(n));
+        assertNull(m.commit(x -> {}));
+        assertEquals("PALOMAR 70", Uv5rMini.name(f.rec(5)));
+        assertArrayEquals(odd, f.rec(1));      // byte for byte
+        assertArrayEquals(good, f.rec(0));
+    }
 }

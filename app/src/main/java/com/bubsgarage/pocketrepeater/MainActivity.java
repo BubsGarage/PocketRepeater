@@ -1095,9 +1095,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             }
             MiniRadio mr = link.mini();
             if (mr != null) {
-                ok = Math.max(0, ok - mr.encoderErrors);
-                onLog("mini: " + mr.model + ", channels 1-" + MiniRadio.APP_CHANNELS + " read; "
-                        + mr.encoderErrors + " encoder mismatches" + (mr.gmrs ? "; channels 1-30 are fixed GMRS" : ""));
+                // channels the app can't rebuild exactly are locked and kept as they are, so they don't stop writing:
+                // channels that aren't changed go back to the radio byte for byte
+                onLog("mini: " + mr.model + ", channels 1-" + MiniRadio.APP_CHANNELS + " read"
+                        + (mr.encoderErrors > 0 ? "; " + mr.encoderErrors + " kept as they are (shown locked)" : "")
+                        + (mr.gmrs ? "; channels 1-30 are fixed GMRS" : ""));
+                if (mr.encoderErrors > 0) showMessage(mr.encoderErrors + " channel" + (mr.encoderErrors == 1 ? "" : "s")
+                        + " locked and kept as they are: PocketRepeater can't rebuild them exactly. The rest can be written.", ALERT);
             }
             String[] gn = new String[Math.max(0, devInfo.regionCount)];
             for (int g = 0; g < gn.length; g++) {
@@ -1257,7 +1261,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (ch.fixedFreq) {
             TermView.Row r = new TermView.Row().add(" ", ALERT).add(String.format(Locale.US, "%02d ", ch.id + 1), DIM)
                     .add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10) + " " + fit(Channel.mhz(ch.rxHz), 8) + " (locked)", DIM, false);
-            r.tap = col -> showMessage("CH " + (i + 1) + " is locked by the radio", DIM);
+            MiniRadio mk = link == null ? null : link.mini();
+            boolean keptCh = mk != null && mk.isKept(i);
+            r.tap = col -> showMessage(keptCh ? "CH " + (i + 1) + " is kept as it is: PocketRepeater can't rebuild it exactly. "
+                    + "Change it in other software if you need to." : "CH " + (i + 1) + " is locked by the radio", keptCh ? ALERT : DIM);
             r.pressTok = DIM;
             return r;
         }

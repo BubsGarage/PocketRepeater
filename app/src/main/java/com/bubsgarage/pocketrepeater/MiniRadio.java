@@ -132,8 +132,16 @@ final class MiniRadio {
         return Arrays.copyOfRange(b, addr - blk, addr - blk + Uv5rMini.REC);
     }
 
+    // channels whose record the app can't rebuild exactly: shown locked and left exactly as they are on the radio
+    private final java.util.Set<Integer> kept = new java.util.HashSet<>();
+
     boolean locked(int id) {
-        return gmrs && id < Uv5rMini.GMRS_FIXED;
+        return (gmrs && id < Uv5rMini.GMRS_FIXED) || kept.contains(id);
+    }
+
+    /** True if channel id is locked because the app can't rebuild its record exactly (not a fixed GMRS channel). */
+    boolean isKept(int id) {
+        return kept.contains(id) && !(gmrs && id < Uv5rMini.GMRS_FIXED);
     }
 
     /** Reads a channel the way the app does. Counts records the app's model can't rebuild exactly. */
@@ -142,11 +150,12 @@ final class MiniRadio {
         if (r == null) return null;
         if (!asRead.containsKey(id)) {
             asRead.put(id, r);
-            Channel c = Uv5rMini.toChannel(id, r, locked(id));
+            Channel c = Uv5rMini.toChannel(id, r, false);
             if (!Uv5rMini.isEmpty(r) && !Arrays.equals(Uv5rMini.fromChannel(c, r), r)) {
                 encoderErrors++;
-                port.log("mini: ENCODER MISMATCH ch " + (id + 1) + "\n  radio " + Bits.hex(r)
-                        + "\n  ours  " + Bits.hex(Uv5rMini.fromChannel(c, r)));
+                kept.add(id);
+                port.log("mini: ch " + (id + 1) + " can't be rebuilt exactly, so it's locked and kept as it is"
+                        + "\n  radio " + Bits.hex(r) + "\n  ours  " + Bits.hex(Uv5rMini.fromChannel(c, r)));
             }
         }
         Channel c = Uv5rMini.toChannel(id, r, locked(id));
@@ -162,7 +171,8 @@ final class MiniRadio {
     boolean writeChannel(Channel c) throws InterruptedException {
         int id = c.id;
         if (locked(id)) {
-            port.log("mini: ch " + (id + 1) + " is a fixed GMRS channel; not written");
+            port.log("mini: ch " + (id + 1) + (isKept(id) ? " is kept as it is (the app can't rebuild it exactly); not written"
+                    : " is a fixed GMRS channel; not written"));
             return false;
         }
         staged.remove(id);

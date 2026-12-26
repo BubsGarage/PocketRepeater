@@ -1,3 +1,9 @@
+## PocketRepeater 1.5.2
+
+- UV-5R Mini / UV-5G Mini: a channel PocketRepeater can't rebuild exactly no longer stops writing the whole radio
+  ("encoder mismatch"). That channel is shown locked and left exactly as it is, and every other channel can be
+  written. The log still shows its bytes, so it can be supported properly later
+
 ## PocketRepeater 1.5.1
 
 - Select several channels at once (thanks Ben, DN9LAE): RADIO > Channels > Rearrange / edit > Select channels
