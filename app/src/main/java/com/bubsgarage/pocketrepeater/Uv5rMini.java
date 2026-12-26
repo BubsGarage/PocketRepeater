@@ -84,8 +84,13 @@ final class Uv5rMini {
             526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 645, 654, 662, 664, 703, 712, 723, 731, 732, 734, 743,
             754};
 
+    /**
+     * An unused slot: FF (how the radio and CHIRP leave it) or a receive frequency of 0, which some software
+     * leaves when it clears a channel (zero-filled). Unchanged slots still go back to the radio byte for byte.
+     */
     static boolean isEmpty(byte[] rec) {
-        return (rec[0] & 0xFF) == 0xFF;
+        if ((rec[0] & 0xFF) == 0xFF) return true;
+        return rec[0] == 0 && rec[1] == 0 && rec[2] == 0 && rec[3] == 0;
     }
 
     static byte[] emptyRec() {

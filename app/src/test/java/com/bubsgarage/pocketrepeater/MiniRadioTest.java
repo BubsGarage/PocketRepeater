@@ -613,4 +613,34 @@ public class MiniRadioTest {
         assertArrayEquals(odd, f.rec(1));      // byte for byte
         assertArrayEquals(good, f.rec(0));
     }
+
+    /** Zero-filled slots (cleared by other software) read as empty, can be written, and are left alone otherwise. */
+    @Test
+    public void zeroFilledSlotsAreEmpty() throws Exception {
+        FakeMini f = new FakeMini(Uv5rMini.IDENT_COLOR);
+        byte[] zero = new byte[32];
+        byte[] zeroName = new byte[32];
+        Arrays.fill(zeroName, 16, 32, (byte) 0xFF);   // zero frequencies and settings, FF name
+        f.put(0, zero);
+        f.put(1, zeroName);
+        f.put(2, zero);
+        MiniRadio m = new MiniRadio(f, "UV-5R Mini");
+        assertTrue(m.unlock());
+        Channel c0 = m.readChannel(0, false), c1 = m.readChannel(1, false);
+        m.readChannel(2, false);
+        assertEquals(0, m.encoderErrors);
+        assertTrue(c0.isEmpty());
+        assertFalse(c0.fixedFreq);
+        assertTrue(c1.isEmpty());
+        Channel n = new Channel();
+        n.id = 1;
+        n.clear();
+        n.program(rep(146.73, -0.6, 107.2), "PALOMAR 2M", "H", false, false);
+        assertTrue(m.writeChannel(n));
+        assertNull(m.commit(x -> {}));
+        assertEquals("PALOMAR 2M", Uv5rMini.name(f.rec(1)));
+        assertEquals(146_730_000L, Uv5rMini.getFreq(f.rec(1), 0));
+        assertArrayEquals(zero, f.rec(0));     // untouched slots stay as they were
+        assertArrayEquals(zero, f.rec(2));
+    }
 }

@@ -1,3 +1,8 @@
+## PocketRepeater 1.5.3
+
+- UV-5R Mini / UV-5G Mini: channels cleared by other software (filled with zeros, shown as 0.0000 MHz) are now
+  empty channels you can use. In 1.5.2 they were shown locked
+
 ## PocketRepeater 1.5.2
 
 - UV-5R Mini / UV-5G Mini: a channel PocketRepeater can't rebuild exactly no longer stops writing the whole radio
