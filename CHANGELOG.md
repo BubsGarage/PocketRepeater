@@ -1,3 +1,11 @@
+## PocketRepeater 1.5.1
+
+- Select several channels at once (thanks Ben, DN9LAE): RADIO > Channels > Rearrange / edit > Select channels
+  - Tap channels to tick them, then Clear selected, Move selected to CH… (packs them together there) or Set power for selected
+  - Select range ticks everything between the first and last ticked channel; Select all and Select none too
+  - Channels the radio has locked are skipped
+  - Nothing changes on the radio until you write, and Back leaves selecting without losing your edits
+
 ## PocketRepeater 1.5.0
 
 - Radio handoff: connecting to a Bluetooth radio now asks PocketPacket and PocketHF to let go of it first,

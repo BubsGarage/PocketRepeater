@@ -194,6 +194,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private List<Channel> draft = null;
     private List<byte[]> draftBase = null;
     private int lastMoved = -1;                        // highlighted so you can follow a channel as it moves
+    private java.util.TreeSet<Integer> picked;           // channel editor: ticked slots while selecting, null otherwise
 
     // repeater lists
     private volatile boolean listsLoading = false;
@@ -293,6 +294,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     public void onBackPressed() {
         if (booting) {
             finishBoot();
+        } else if (picked != null && screen.equals("chans")) {
+            picked = null;   // back leaves selecting first, keeping the edits
+            render(false);
         } else if (!stack.isEmpty()) {
             screen = stack.pop();
             render(true);
@@ -1161,11 +1165,42 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
+                if (picked != null) {
+                    int k = picked.size();
+                    para(c, "Tap channels to tick them. Then clear, move or set the power of all the ticked ones at once. "
+                            + "Nothing changes on the radio until you write.", DIM);
+                    c.add(blank());
+                    c.add(button("Clear selected (" + k + ")", k > 0 ? HOT : DIM, this::clearPicked));
+                    c.add(button("Move selected to CH…", k > 0 ? SEC0 : DIM, this::movePicked));
+                    c.add(button("Set power for selected", k > 0 ? SEC0 : DIM, this::powerPicked));
+                    c.add(button("Select range (first to last ticked)", k > 1 ? SEC0 : DIM, this::pickRange));
+                    c.add(button("Select all", SEC0, this::pickAll));
+                    c.add(button("Select none", k > 0 ? SEC0 : DIM, () -> {
+                        picked.clear();
+                        render(false);
+                    }));
+                    c.add(button("Done selecting", HOT, () -> {
+                        picked = null;
+                        render(false);
+                    }));
+                    c.add(blank());
+                    c.add(new TermView.Row().add("  CH NAME       RX MHZ   OFFSET  PICK", DIM).noPress());
+                    c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
+                    for (int i = 0; i < list.size(); i++) c.add(editRow(list.get(i), i, list.size()));
+                    c.add(blank());
+                    frame(rows, c);
+                    return;
+                }
                 para(c, "Tap ▲ ▼ to move a channel. Tap its name for more: edit (tones, power, frequency), move, swap, rename, clear, or put one of My repeaters in it. "
-                        + "Nothing changes on the radio until you write. * = changed.", DIM);
+                        + "Select picks several at once. Nothing changes on the radio until you write. * = changed.", DIM);
                 c.add(blank());
                 c.add(button(n > 0 ? "WRITE " + n + " CHANGED CHANNEL" + (n == 1 ? "" : "S") : "No changes yet",
                         n > 0 ? HOT : DIM, this::writeEdits));
+                c.add(button("Select channels (clear, move or set power of several)", SEC0, () -> {
+                    picked = new java.util.TreeSet<>();
+                    render(false);
+                    showMessage("Tap channels to tick them", HOT);
+                }));
                 c.add(button("Set power for all", SEC0, this::powerForAll));
                 c.add(button("Add FRS/GMRS channels", SEC0, this::addStandardChannels));
                 c.add(button("Discard changes", SEC0, () -> {
@@ -1227,7 +1262,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return r;
         }
         boolean changed = changed(i);
-        boolean sel = i == lastMoved;
+        boolean sel = picked != null ? picked.contains(i) : i == lastMoved;
         TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
                 .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
         if (ch.isEmpty()) {
@@ -1236,6 +1271,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             String off = ch.txDisable ? "RXONLY" : ch.offset().equals("simplex") ? "simplx" : ch.offset();
             r.add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10), sel ? HOT : HrlTheme.sec(i), true, sel)
                     .add(" " + String.format(Locale.US, "%-8s %-6s", fit(Channel.mhz(ch.rxHz), 8), fit(off, 6)), SEC0, false);
+        }
+        if (picked != null) {
+            r.add(" ", DIM).add(sel ? "[■]" : "[ ]", sel ? HOT : SEC0);
+            r.tap = col -> {
+                if (!picked.remove(i)) picked.add(i);
+                render(false);
+            };
+            r.pressTok = SEC0;
+            return r;
         }
         r.add(" ", DIM).add(i > 0 ? "[▲]" : "   ", HOT).add(i < size - 1 ? "[▼]" : "   ", HOT);
         // The tap column counts the whole screen; the frame adds "║ " (2 columns) in front.
@@ -1270,12 +1314,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         draft = d;
         draftBase = base;
         lastMoved = -1;
+        picked = null;
         render(true);
         showMessage("Editing. Tap ▲ ▼ to move channels.", HOT);
     }
 
     private void endEdit() {
         lastMoved = -1;
+        picked = null;
         draft = null;
         draftBase = null;
         render(false);
@@ -1652,9 +1698,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void clearChannel(int i) {
+        if (clearSlot(i)) showMessage("CH " + (i + 1) + " will be cleared", HOT);
+    }
+
+    /** Empties draft slot i (not shown on screen until the next render). False if the radio has it locked. */
+    private boolean clearSlot(int i) {
         if (draft.get(i).fixedFreq) {
             showMessage("CH " + (i + 1) + " is locked by the radio", ALERT);
-            return;
+            return false;
         }
         // Copy one of the radio's own empty slots if there is one, so it matches exactly.
         Channel empty = null;
@@ -1672,7 +1723,98 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         empty.id = i;
         draft.set(i, empty);
         render(false);
-        showMessage("CH " + (i + 1) + " will be cleared", HOT);
+        return true;
+    }
+
+    // ------------------------------------------------ selecting several channels
+
+    private void clearPicked() {
+        if (picked == null || picked.isEmpty()) {
+            showMessage("Tick some channels first", DIM);
+            return;
+        }
+        int locked = 0, n = 0;
+        for (int i : picked) {
+            Channel ch = draft.get(i);
+            if (ch.fixedFreq) locked++;
+            else if (!ch.isEmpty()) n++;
+        }
+        if (n == 0) {
+            showMessage(locked > 0 ? "Those are locked by the radio or already empty" : "Those are already empty", DIM);
+            return;
+        }
+        final int count = n, skip = locked;
+        confirm("Clear " + count + " channel" + (count == 1 ? "" : "s") + "?" + (skip > 0 ? " (" + skip + " locked one"
+                + (skip == 1 ? " is" : "s are") + " skipped.)" : "") + " Nothing changes on the radio until you write.", () -> {
+            for (int i : picked) if (!draft.get(i).fixedFreq && !draft.get(i).isEmpty()) clearSlot(i);
+            picked.clear();
+            render(false);
+            showMessage(count + " channel" + (count == 1 ? "" : "s") + " will be cleared: write to save", HOT);
+        });
+    }
+
+    private void movePicked() {
+        if (picked == null || picked.isEmpty()) {
+            showMessage("Tick some channels first", DIM);
+            return;
+        }
+        int k = picked.size();
+        askChannel("MOVE SELECTED", "Move the " + k + " ticked channel" + (k == 1 ? "" : "s")
+                + " together, starting at which channel? The others shift to make room.", to -> {
+            List<Channel> out = SlotMoves.moveBlock(draft, picked, to, ch -> ch.fixedFreq);
+            if (out == null) {
+                showMessage(to + k > draft.size() ? "Not enough room after CH " + (to + 1)
+                        : "That would move a channel the radio has locked", ALERT);
+                return;
+            }
+            draft.clear();
+            draft.addAll(out);
+            picked.clear();
+            for (int j = 0; j < k; j++) picked.add(to + j);   // still ticked, now in their new place
+            lastMoved = to;
+            renumber();
+            showMessage(k + " channel" + (k == 1 ? "" : "s") + " moved to CH " + (to + 1) + "-" + (to + k), HOT);
+        });
+    }
+
+    private void powerPicked() {
+        if (picked == null || picked.isEmpty()) {
+            showMessage("Tick some channels first", DIM);
+            return;
+        }
+        Proto.DevInfo d = devInfo;
+        boolean med = d == null || d.supportMediumPower;
+        String[] p = med ? new String[]{"High", "Medium", "Low"} : new String[]{"High", "Low"};
+        menuDialog("POWER FOR SELECTED", "The ticked channels. Nothing changes on the radio until you write.", p, -1, "CANCEL", k -> {
+            int n = 0;
+            for (int i : picked) {
+                Channel ch = draft.get(i);
+                if (ch.isEmpty() || ch.fixedTxPower) continue;
+                boolean hi = k == 0, md = med && k == 1;
+                if (ch.maxPower != hi || ch.medPower != md) n++;
+                ch.maxPower = hi;
+                ch.medPower = md;
+            }
+            render(false);
+            showMessage(n == 0 ? "They were already " + p[k] : n + " channel" + (n == 1 ? "" : "s") + " set to " + p[k] + ": write to save", HOT);
+        });
+    }
+
+    private void pickRange() {
+        if (picked == null || picked.size() < 2) {
+            showMessage("Tick the first and last channel of the range", DIM);
+            return;
+        }
+        int a = picked.first(), b = picked.last();
+        for (int i = a; i <= b; i++) if (!draft.get(i).fixedFreq) picked.add(i);
+        render(false);
+        showMessage("CH " + (a + 1) + "-" + (b + 1) + " ticked (" + picked.size() + ")", HOT);
+    }
+
+    private void pickAll() {
+        for (int i = 0; i < draft.size(); i++) if (!draft.get(i).fixedFreq) picked.add(i);
+        render(false);
+        showMessage(picked.size() + " ticked", HOT);
     }
 
     private void undoSlot(int i) {
@@ -4111,6 +4253,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- NAMES: on the Push page, Names picks callsign, AUTO (town + band, like ESCNDDO 2M or SMARCOS 70) or no name. A name you type for a repeater always wins.",
                         "- FRS/GMRS: RADIO > Channels > Rearrange / edit > Add FRS/GMRS channels puts channels 1-22 and/or the repeater channels 15R-22R in the first empty slots.",
+                        "- SELECT: RADIO > Channels > Rearrange / edit > Select channels ticks several at once, then clears, moves or sets the power of them together. Select range ticks everything between the first and last ticked.",
                         "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
                                 + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",
                         "- The repeater lists are stored in the phone. CONFIG > Update ham list downloads HearHam's latest now and then.",
