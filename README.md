@@ -26,11 +26,12 @@
 - **Mark, name and push.** Tap repeaters to mark them, give them names up to 10 characters, look at the channel group, and pick where they go. PocketRepeater writes them over Bluetooth.
   - It reads and backs up the radio first, then reads back every channel it writes to check it
   - Repeaters are unmarked once they're in the radio
+- **Radar / map.** See the repeaters around you by distance and direction, coloured by band, and tap one to mark it. Works offline; with internet the OpenStreetMap map is drawn underneath, and areas you've viewed stay saved for offline use.
 - **Trip planner.** Give it where you're starting and where you're going. It picks the repeaters you'll most likely reach along the drive, covering each stretch twice where it can and skipping what's already in the radio. Then it pushes them in driving order. It follows real roads when online and straight lines offline.
 - **Channel groups.** Switch the radio between its groups and name them.
 - **Rearrange.** Move channels with on-screen arrows; rename, swap, clear, or drop one of your own repeaters into an empty slot. Only changed channels are written.
 - **My repeaters.** Add repeaters that aren't in the list.
-- **Knows your radio.** Reads what the radio can tune, flags repeaters it can't use, writes receive-only where it can't transmit, skips channels the radio has locked, and warns when a listing's offset would transmit outside the ham bands.
+- **Knows your radio.** Reads what the radio can tune, flags repeaters it can't use, skips channels the radio has locked, and warns when a listing's offset would transmit outside the ham bands.
 - **Backups and restore.** Every read saves a backup; restore puts the radio back exactly.
 - **In-app updates** from this page's releases.
 - The HRL look: 44-column DOS screens and 15 themes, starting on hot pink.

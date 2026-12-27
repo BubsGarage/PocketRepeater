@@ -153,6 +153,10 @@ final class TermView extends View {
         return lineH;
     }
 
+    float charWidth() {
+        return charW;
+    }
+
     private void computeMetrics(int width) {
         text.setTypeface(bold);
         text.setTextSize(100f);

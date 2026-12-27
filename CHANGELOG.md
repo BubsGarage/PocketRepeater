@@ -1,3 +1,12 @@
+## PocketRepeater 1.6.0
+
+- Radar / map (FIND 2, and "View on the radar / map" on the search results): the repeaters around your location by distance
+  and direction, coloured by band, with range rings and N/E/S/W. Tap a blip to see the repeater and mark it; marked ones get
+  a ring. CLOSER and FARTHER change the range (the same radius as Search). Works fully offline
+- With internet, the OpenStreetMap map is drawn under the radar, darkened and tinted to your theme. Only the area on screen is
+  downloaded, and it stays saved for offline use (at least 7 days). "Map underneath" turns it off for radar only
+- The trip planner's contact address is now contact@bubs-garage.com
+
 ## PocketRepeater 1.5.3
 
 - UV-5R Mini / UV-5G Mini: channels cleared by other software (filled with zeros, shown as 0.0000 MHz) are now

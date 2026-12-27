@@ -17,7 +17,7 @@ import java.util.Map;
 final class TripNet {
     private TripNet() {}
 
-    static final String UA = "PocketRepeater (Hamer Radio Labs; KO6GVH@proton.me)";
+    static final String UA = "PocketRepeater (Hamer Radio Labs; contact@bubs-garage.com)";
     static final String NOMINATIM = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=";
     static final String OSRM = "https://router.project-osrm.org/route/v1/driving/";
     private static long lastNominatim;

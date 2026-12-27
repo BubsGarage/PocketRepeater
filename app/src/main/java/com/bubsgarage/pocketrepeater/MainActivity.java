@@ -17,6 +17,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -376,6 +377,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "bands": buildBands(rows, imgs); break;
             case "search": buildSearch(rows, imgs); break;
             case "results": buildResults(rows, imgs); break;
+            case "radar": buildRadar(rows, imgs); break;
             case "trip": buildTrip(rows, imgs); break;
             case "marked": buildMarked(rows, imgs); break;
             case "push": buildPush(rows, imgs); break;
@@ -606,11 +608,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<TermView.Row> fr = new ArrayList<>();
         fr.add(item(sF, 1, "Search", SEC0, "[" + fit((gmrsMode() ? "GMRS" : "HAM") + " " + radiusText(), 14) + "]", HOT, c -> go("search")));
         TripPlanner.Plan tp = trip;
-        fr.add(item(sF, 2, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
+        fr.add(item(sF, 2, "Radar / map", SEC0, "[VIEW]", HOT, c -> go("radar")));
+        fr.add(item(sF, 3, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
                 HOT, c -> go("trip")));
-        fr.add(item(sF, 3, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
-        fr.add(item(sF, 4, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
-        fr.add(item(sF, 5, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        fr.add(item(sF, 4, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
+        fr.add(item(sF, 5, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 6, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
         // [C] CONFIG
@@ -2585,6 +2588,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 showMessage(s.size() + " marked", HOT);
             }));
             c.add(button("Unmark all", SEC0, this::clearMarks));
+            c.add(button("View on the radar / map", SEC0, () -> go("radar")));
             c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
             c.add(blank());
             c.add(new TermView.Row().add("    CALL     MHZ     OFFSET TONE", DIM).noPress());
@@ -2606,6 +2610,153 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         c.add(blank());
         frame(rows, c);
+    }
+
+    // ------------------------------------------------ radar / map
+
+    static final String KEY_RADAR_MAP = "radarMap";   // draw the OpenStreetMap map under the radar when online
+    private TileCache tiles;
+    private Bitmap radarBmp;
+    private RadarDraw.Result radarRes;
+    private List<Repeater> radarReps = new ArrayList<>();
+    private String radarSel;
+    private boolean radarRedrawPending;
+
+    private TileCache tiles() {
+        if (tiles == null) tiles = new TileCache(getCacheDir(), versionName(), () -> runOnUiThread(() -> {
+            // tiles arrive one by one: redraw at most a few times a second
+            if (radarRedrawPending) return;
+            radarRedrawPending = true;
+            handler.postDelayed(() -> {
+                radarRedrawPending = false;
+                if (screen.equals("radar")) render(false);
+            }, 350);
+        }));
+        return tiles;
+    }
+
+    /** FIND > Radar / map: the repeaters around you by distance and direction, with the map under them when online. */
+    private void buildRadar(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        boolean g = gmrsMode();
+        pageHeader(rows, imgs, "RADAR", hasLoc() ? (g ? "GMRS" : bandsText()) + " within " + radiusText().toLowerCase(Locale.US)
+                + " of " + locLabel() : "Repeaters around you");
+        if (!hasLoc()) {
+            List<TermView.Row> c = new ArrayList<>();
+            c.add(blank());
+            para(c, "Set a location first: the radar is centred on it.", ALERT);
+            c.add(button("Set location", HOT, () -> go("loc")));
+            c.add(blank());
+            frame(rows, c);
+            return;
+        }
+        radarReps = !g && bands().isEmpty() ? new ArrayList<>()
+                : Repeaters.search(g, bands(), prefs.getBoolean(KEY_FMONLY, true), locLat(), locLon(), radiusKm(), MAX_RESULTS);
+        // the picture fills the width, square, drawn at the screen's own pixel size so taps line up
+        float cw = body.charWidth() > 0 ? body.charWidth() : 10f, lh = body.lineHeight() > 0 ? body.lineHeight() : 20f;
+        int hRows = Math.max(12, Math.round(COLS * cw / lh));
+        int bw = Math.max(200, Math.round(COLS * cw)), bh = Math.max(200, Math.round(hRows * lh));
+        if (radarBmp == null || radarBmp.getWidth() != bw || radarBmp.getHeight() != bh) {
+            radarBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        }
+        boolean map = prefs.getBoolean(KEY_RADAR_MAP, true);
+        Set<String> m = marks();
+        radarRes = RadarDraw.draw(radarBmp, theme, bold, locLat(), locLon(), radiusKm(), km(), radarReps, m, radarSel,
+                map ? tiles() : null);
+        int top = rows.size();
+        imgs.add(new TermView.Img(radarBmp, 0, top, COLS, hRows));
+        for (int j = 0; j < hRows; j++) {
+            final int rowInImg = j;
+            TermView.Row r = new TermView.Row().noPress();
+            r.tap = col -> radarTap(col, rowInImg);
+            rows.add(r);
+        }
+
+        List<TermView.Row> c = new ArrayList<>();
+        // range: left half closer, right half farther
+        String mid = pad(radiusText(), 8);
+        TermView.Row range = new TermView.Row().add(" [ - CLOSER ]  ", HOT).add(mid, SUB).add("  [ FARTHER + ]", HOT);
+        range.tap = col -> {
+            int i = radiusIdx() + (col < COLS / 2 ? -1 : 1);
+            if (i < 0 || i >= RADII.length) {
+                showMessage(i < 0 ? "That's the closest range" : "That's the farthest range", DIM);
+                return;
+            }
+            prefs.edit().putInt(KEY_RADIUS, i).apply();
+            render(false);
+        };
+        range.pressTok = SEC0;
+        c.add(range);
+        int shown = 0;
+        if (radarRes != null) for (float x : radarRes.x) if (!Float.isNaN(x)) shown++;
+        TermView.Row legend = new TermView.Row().add(" " + pad(shown + " shown", 12), DIM, false);
+        if (g) {
+            legend.add("● GMRS", STN);
+        } else {
+            legend.add("● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB).add("● OTHER", HrlTheme.SEC1);
+        }
+        c.add(legend.noPress());
+        c.add(button("Map underneath: " + (map ? "ON" : "OFF (radar only)"), map ? HOT : SEC0, () -> {
+            prefs.edit().putBoolean(KEY_RADAR_MAP, !prefs.getBoolean(KEY_RADAR_MAP, true)).apply();
+            render(false);
+        }));
+        if (map) {
+            String state = radarRes == null ? "" : radarRes.tilesMissing == 0 ? ""
+                    : tiles().offline() ? (radarRes.tilesShown > 0 ? "Some map missing: offline, showing what's saved"
+                    : "Offline: radar only until there's internet") : "Loading the map...";
+            if (!state.isEmpty()) c.add(new TermView.Row().add(" " + fit(state, W - 1), DIM, false).noPress());
+            TermView.Row attr = new TermView.Row().add(" Map © OpenStreetMap contributors", SUB, false);
+            attr.tap = col -> openUrl("https://www.openstreetmap.org/copyright");
+            attr.pressTok = SEC0;
+            c.add(attr);
+        }
+        c.add(blank());
+
+        Repeater sel = null;
+        for (Repeater r : radarReps) if (r.key().equals(radarSel)) sel = r;
+        if (sel != null) {
+            final Repeater r = sel;
+            boolean on = m.contains(r.key());
+            c.add(new TermView.Row().add(" " + pad(fit(r.call.isEmpty() ? "?" : r.call, 10), 11), HOT)
+                    .add(r.freq() + " ", SEC0).add(pad(r.offset(), 8), SUB).add(fit(r.tone(), W - 31), STN).noPress());
+            String where = Double.isNaN(r.km) ? "" : dist(r.km) + " " + Geo.compass(r.bearing) + "  ";
+            String extra = r.accessTag().isEmpty() ? "" : " [" + r.accessTag() + "]";
+            for (String l : wrap(where + r.place() + extra, W - 2)) c.add(new TermView.Row().add(" " + l, SUB, false).noPress());
+            c.add(button(on ? "Unmark this repeater" : "Mark this repeater", on ? SEC0 : HOT, () -> toggleMark(r)));
+        } else {
+            para(c, radarReps.isEmpty() ? "No repeaters in range. Try FARTHER, more bands (Search), or FM only off."
+                    : "Tap a blip to see that repeater and mark it. Marked repeaters get a ring.", DIM);
+        }
+        c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    /** A tap on the radar picture: selects the nearest blip, if there's one close to the finger. */
+    private void radarTap(int col, int rowInImg) {
+        RadarDraw.Result res = radarRes;
+        if (res == null) return;
+        float cw = body.charWidth(), lh = body.lineHeight();
+        float px = (col + 0.5f) * cw, py = (rowInImg + 0.5f) * lh;
+        float best = Float.MAX_VALUE;
+        int bi = -1;
+        for (int i = 0; i < res.x.length && i < radarReps.size(); i++) {
+            if (Float.isNaN(res.x[i])) continue;
+            float d = (res.x[i] - px) * (res.x[i] - px) + (res.y[i] - py) * (res.y[i] - py);
+            if (d < best) {
+                best = d;
+                bi = i;
+            }
+        }
+        float reach = Math.max(lh * 1.6f, cw * 3f);
+        if (bi < 0 || best > reach * reach) {
+            if (radarSel != null) {
+                radarSel = null;
+                render(false);
+            }
+            return;
+        }
+        radarSel = radarReps.get(bi).key();
+        render(false);
     }
 
     private void clearMarks() {
@@ -4248,6 +4399,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "1. CONNECT: RADIO > Connect radio. Close the BTECH app first. The app reads every channel in the radio's current group and saves a backup.",
                         "2. LOCATION: FIND > Search > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
                         "3. SEARCH: FIND > Search. Pick HAM or GMRS, the bands and a radius, then GO. Nearest first, with distance and direction.",
+                        "- RADAR: FIND > Radar / map shows the repeaters around you by distance and direction, coloured by band. "
+                                + "Tap a blip to see it and mark it; CLOSER and FARTHER change the range. With internet the "
+                                + "OpenStreetMap map is drawn underneath; places you've looked at stay saved for use offline.",
                         "4. MARK: tap repeaters to mark them [x]. Marks are kept until you unmark them.",
                         "5. NAME: on the Marked or Push screen, tap a repeater's name to rename it (up to 10 characters). Blank uses the callsign.",
                         "6. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
