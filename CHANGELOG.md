@@ -1,5 +1,6 @@
 ## PocketRepeater 1.8.0
 
+- Works with PocketCommander, the HRL widget app: it shows when PocketRepeater has the radio, and can free it up
 - Ready-made channels (RADIO > Channels > Add ready-made channels): NOAA weather, ham calling, MURS and marine VHF join FRS and GMRS
   - Take a whole set or tick single channels, and pick the group. Channels already in the radio are skipped, and one button checks
     all the groups for repeats

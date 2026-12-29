@@ -233,6 +233,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         Logos.load(this);
         link = new RadioLink(this, this);
         RadioHandoff.setHolder(handoff);
+        CommanderHost.radio = handoff;
+        CommanderLink.watch(this);
         File[] old = Backup.list(this);
         if (old.length > 0) lastBackup = old[0];
         loadLists();
@@ -294,6 +296,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (terrainStore != null) terrainStore.close();
         link.close();
         RadioHandoff.clearHolder(handoff);
+        if (CommanderHost.radio == handoff) CommanderHost.radio = null;
+        CommanderLink.push(this);
         worker.shutdownNow();
         loader.shutdownNow();
         super.onDestroy();
