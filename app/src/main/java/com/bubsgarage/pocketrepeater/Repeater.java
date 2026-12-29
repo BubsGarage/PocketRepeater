@@ -18,6 +18,13 @@ final class Repeater {
     boolean mine;          // typed in by the user
     String id = "";        // for the user's own repeaters
 
+    double agl = Double.NaN;   // antenna height above the ground in metres, when the listing's text gives it
+    /** How far to trust the location: a GMRS town centre is ROUGH; a point many listings share, or a rounded one, is worth a CHECK. */
+    int where;
+    static final int GOOD = 0, CHECK = 1, ROUGH = 2;
+    double listLat, listLon;   // as listed, before the user set the exact spot
+    boolean spot;              // the user set the exact spot
+
     // filled in by a search
     double km;
     double bearing;
@@ -26,6 +33,11 @@ final class Repeater {
         if (mine) return "M|" + id;
         // myGMRS has some same-name repeaters on one frequency in different towns
         return (gmrs ? "G|" : "H|") + call + "|" + outHz + (access.isEmpty() ? "" : "|" + city);
+    }
+
+    /** Names this listing at its listed place: some share a call and frequency in different towns. */
+    String spotKey() {
+        return key() + "@" + String.format(Locale.US, "%.3f,%.3f", listLat, listLon);
     }
 
     boolean hasLoc() {

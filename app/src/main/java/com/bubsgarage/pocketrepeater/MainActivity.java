@@ -219,6 +219,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         names = getSharedPreferences(PREFS + "_names", MODE_PRIVATE);
+        spots = getSharedPreferences(PREFS + "_spots", MODE_PRIVATE);
+        ants = getSharedPreferences(PREFS + "_antennas", MODE_PRIVATE);
         theme = HrlTheme.byName(prefs.getString(KEY_THEME, HrlTheme.DEFAULT));
         crt = prefs.getBoolean(KEY_CRT, false);
         try {
@@ -255,6 +257,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         footer = new TermView(this, regular, bold);
 
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        makeMapView();
+        root.addView(mapBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(root);
@@ -284,6 +288,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     protected void onDestroy() {
         stopScan();
         stopGps();
+        if (areaCancel != null) areaCancel.set(true);
+        if (tiles != null) tiles.close();
+        if (terrainStore != null) terrainStore.close();
         link.close();
         RadioHandoff.clearHolder(handoff);
         worker.shutdownNow();
@@ -299,6 +306,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             picked = null;   // back leaves selecting first, keeping the edits
             render(false);
         } else if (!stack.isEmpty()) {
+            spotFor = null;
+            if (screen.equals("map")) saveMapPlace();
             screen = stack.pop();
             render(true);
         } else {
@@ -310,7 +319,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         @Override
         public void run() {
             if (!booting) {
-                if (screen.equals("main") || screen.equals("radio") || screen.equals("push")) render(false);
+                if (screen.equals("main") || screen.equals("radio") || screen.equals("push")
+                        || (screen.equals("map") && mapSel == null && spotFor == null && !mapHint().equals(hintShown))) render(false);
                 renderFooter();
             }
             handler.postDelayed(this, 1000);
@@ -345,6 +355,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     protected void onPause() {
         RadioHandoff.setScreen(null);
         handler.removeCallbacks(tick);
+        saveMapPlace();
         super.onPause();
     }
 
@@ -364,9 +375,22 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void render(boolean toTop) {
+        boolean map = onMap() && !booting;
+        mapBox.setVisibility(map ? View.VISIBLE : View.GONE);
+        scroll.setVisibility(map ? View.GONE : View.VISIBLE);
+        if (map) {
+            renderMap();
+            renderFooter();
+            return;
+        }
         List<TermView.Row> rows = new ArrayList<>();
         List<TermView.Img> imgs = new ArrayList<>();
         switch (screen) {
+            case "group": buildGroup(rows, imgs); break;
+            case "detail": buildDetail(rows, imgs); break;
+            case "sight": buildSight(rows, imgs); break;
+            case "save": buildSave(rows, imgs); break;
+            case "areas": buildAreas(rows, imgs); break;
             case "radio": buildRadio(rows, imgs); break;
             case "chans": buildChannels(rows, imgs); break;
             case "groups": buildGroups(rows, imgs); break;
@@ -410,6 +434,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String hint;
         if (booting) hint = "TAP TO SKIP";
         else if (screen.equals("main")) hint = "TAP AN ITEM    BACK = EXIT";
+        else if (onMap()) hint = "DRAG / PINCH TO MOVE    [ BACK ]";
         else hint = "TAP AN ITEM    [ BACK = MENU ]";
         TermView.Row h = center(hint, DIM, true);
         if (!booting && !screen.equals("main")) {
@@ -608,12 +633,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<TermView.Row> fr = new ArrayList<>();
         fr.add(item(sF, 1, "Search", SEC0, "[" + fit((gmrsMode() ? "GMRS" : "HAM") + " " + radiusText(), 14) + "]", HOT, c -> go("search")));
         TripPlanner.Plan tp = trip;
-        fr.add(item(sF, 2, "Radar / map", SEC0, "[VIEW]", HOT, c -> go("radar")));
-        fr.add(item(sF, 3, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
+        fr.add(item(sF, 2, "Repeater map", SEC0, "[VIEW]", HOT, c -> openMap(false)));
+        fr.add(item(sF, 3, "Radar", SEC0, "[VIEW]", HOT, c -> go("radar")));
+        fr.add(item(sF, 4, "Trip planner", SEC0, tripBusy ? "[PLANNING]" : tp != null ? "[" + tp.picks.size() + " RPT]" : "[ROUTE]",
                 HOT, c -> go("trip")));
-        fr.add(item(sF, 4, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
-        fr.add(item(sF, 5, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
-        fr.add(item(sF, 6, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        fr.add(item(sF, 5, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
+        fr.add(item(sF, 6, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
+        fr.add(item(sF, 7, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
         // [C] CONFIG
@@ -637,15 +663,22 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
             render(false);
         }));
+        cf.add(item(sC, 8, "Offline maps", SEC0, dlArea != null ? "[LOADING]" : "[" + savedAreas() + "]", SUB, c -> go("areas")));
         section(rows, sC, 'C', "CONFIG", cf);
 
         // [H] HELP
         List<TermView.Row> hl = new ArrayList<>();
         hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
         hl.add(item(sH, 2, "Trip planner", SEC0, null, HOT, c -> go("help:trip")));
-        hl.add(item(sH, 3, "About & credits", SEC0, null, HOT, c -> go("help:about")));
+        hl.add(item(sH, 3, "Maps & line of sight", SEC0, null, HOT, c -> go("help:maps")));
+        hl.add(item(sH, 4, "About & credits", SEC0, null, HOT, c -> go("help:about")));
         section(rows, sH, 'H', "HELP", hl);
         rows.add(new TermView.Row());
+    }
+
+    private int savedAreas() {
+        File[] l = areasDir().listFiles();
+        return l == null ? 0 : l.length;
     }
 
     private String shortLoc() {
@@ -2297,7 +2330,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         showMessage("Location: " + label + " (" + Geo.grid(lat, lon) + ")", HOT);
     }
 
+    private java.util.function.Consumer<Location> gpsThen;
+
     private void useGps() {
+        gps(l -> setLoc(l.getLatitude(), l.getLongitude(), "GPS " + Geo.grid(l.getLatitude(), l.getLongitude())));
+    }
+
+    /** One GPS fix, handed to whoever asked. */
+    private void gps(java.util.function.Consumer<Location> then) {
+        gpsThen = then;
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION) && !granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
             return;
@@ -2357,7 +2398,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void gotFix(Location l) {
-        setLoc(l.getLatitude(), l.getLongitude(), "GPS " + Geo.grid(l.getLatitude(), l.getLongitude()));
+        java.util.function.Consumer<Location> then = gpsThen;
+        gpsThen = null;
+        if (then != null) then.accept(l);
     }
 
     private void stopGps() {
@@ -2464,7 +2507,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     /** Two rows per repeater; tapping either marks/unmarks it. */
     private void addRepeaterRows(List<TermView.Row> c, Repeater r, Set<String> marks, int i) {
         boolean on = marks.contains(r.key());
-        TermView.Tap tap = col -> toggleMark(r);
+        TermView.Tap tap = col -> {
+            if (col >= COLS - 8) openDetail(r);
+            else toggleMark(r);
+        };
         TermView.Row a = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0)
                 .add(pad(fit(r.call.isEmpty() ? "?" : r.call, 8), 8) + " ", on ? HOT : HrlTheme.sec(i), true)
                 .add(r.freq() + " ", SEC0, false)
@@ -2479,7 +2525,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String flag = fit == FIT_NO ? "[NOT ON RADIO] " : txOutOfBand(r) ? "[! TX " + String.format(Locale.US, "%.3f", r.txHz() / 1e6) + "] "
                 : "";
         TermView.Row b = new TermView.Row().add("    " + pad(where, 10), DIM, false)
-                .add(fit(flag + r.place() + extra, W - 14), r.fm && flag.isEmpty() ? SUB : ALERT, !flag.isEmpty());
+                .add(pad(flag + r.place() + extra, W - 18), r.fm && flag.isEmpty() ? SUB : ALERT, !flag.isEmpty()).add(" [i]", SEC0);
         b.tap = tap;
         b.pressTok = SEC0;
         c.add(a);
@@ -2576,7 +2622,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(blank());
         c.add(new TermView.Row().add(pad("SEARCH", 10), SEC0).add(fit(bandsText() + "  ·  " + radiusText()
                 + (prefs.getBoolean(KEY_FMONLY, true) ? "  ·  FM ONLY" : ""), W - 10), SUB).noPress());
-        c.add(new TermView.Row().add(pad("MARKED", 10), SEC0).add(m.size() + " (tap a repeater to mark it)", m.size() > 0 ? HOT : DIM).noPress());
+        c.add(new TermView.Row().add(pad("MARKED", 10), SEC0).add(m.size() + " (tap = mark, [i] = info)", m.size() > 0 ? HOT : DIM).noPress());
         c.add(blank());
         if (!results.isEmpty()) {
             final int n = Math.min(10, results.size());
@@ -2588,7 +2634,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 showMessage(s.size() + " marked", HOT);
             }));
             c.add(button("Unmark all", SEC0, this::clearMarks));
-            c.add(button("View on the radar / map", SEC0, () -> go("radar")));
+            c.add(button("View on the map", SEC0, () -> {
+                setMapShow(gmrsMode() ? "gmrs" : "ham");
+                openMap(true);
+            }));
+            c.add(button("View on the radar", SEC0, () -> go("radar")));
             c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
             c.add(blank());
             c.add(new TermView.Row().add("    CALL     MHZ     OFFSET TONE", DIM).noPress());
@@ -2614,28 +2664,36 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     // ------------------------------------------------ radar / map
 
-    static final String KEY_RADAR_MAP = "radarMap";   // draw the OpenStreetMap map under the radar when online
-    private TileCache tiles;
+    static final String KEY_RADAR_MAP = "radarMap";   // draw the map under the pins and the radar
+    private MapTiles tiles;
     private Bitmap radarBmp;
     private RadarDraw.Result radarRes;
     private List<Repeater> radarReps = new ArrayList<>();
     private String radarSel;
-    private boolean radarRedrawPending;
+    private volatile boolean radarRedrawPending;
 
-    private TileCache tiles() {
-        if (tiles == null) tiles = new TileCache(getCacheDir(), versionName(), () -> runOnUiThread(() -> {
-            // tiles arrive one by one: redraw at most a few times a second
-            if (radarRedrawPending) return;
-            radarRedrawPending = true;
-            handler.postDelayed(() -> {
-                radarRedrawPending = false;
-                if (screen.equals("radar")) render(false);
-            }, 350);
-        }));
+    private MapTiles tiles() {
+        if (tiles == null) {
+            TileCache store = new TileCache(getCacheDir(), areasDir(), "map", "pbf", 3000, versionName(),
+                    new MapSource(getFilesDir(), versionName()), (z, x, y) -> tiles.arrived());
+            tiles = new MapTiles(store, theme, () -> {
+                // tiles arrive one by one: redraw at most a few times a second
+                if (radarRedrawPending) return;
+                radarRedrawPending = true;
+                handler.postDelayed(() -> {
+                    radarRedrawPending = false;
+                    if (screen.equals("radar")) render(false);
+                    else if (onMap()) mapView.invalidate();
+                }, screen.equals("radar") ? 350 : 60);
+            });
+            // the old version kept OpenStreetMap's own tiles here
+            loader.execute(() -> TileCache.delete(new File(getCacheDir(), "osm-tiles")));
+        }
+        tiles.setTheme(theme);
         return tiles;
     }
 
-    /** FIND > Radar / map: the repeaters around you by distance and direction, with the map under them when online. */
+    /** FIND > Radar: the repeaters around you by distance and direction, with the map under them when online. */
     private void buildRadar(List<TermView.Row> rows, List<TermView.Img> imgs) {
         boolean g = gmrsMode();
         pageHeader(rows, imgs, "RADAR", hasLoc() ? (g ? "GMRS" : bandsText()) + " within " + radiusText().toLowerCase(Locale.US)
@@ -2661,7 +2719,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         boolean map = prefs.getBoolean(KEY_RADAR_MAP, true);
         Set<String> m = marks();
         radarRes = RadarDraw.draw(radarBmp, theme, bold, locLat(), locLon(), radiusKm(), km(), radarReps, m, radarSel,
-                map ? tiles() : null);
+                map ? tiles() : null, getResources().getDisplayMetrics().density);
         int top = rows.size();
         imgs.add(new TermView.Img(radarBmp, 0, top, COLS, hRows));
         for (int j = 0; j < hRows; j++) {
@@ -2690,24 +2748,25 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (radarRes != null) for (float x : radarRes.x) if (!Float.isNaN(x)) shown++;
         TermView.Row legend = new TermView.Row().add(" " + pad(shown + " shown", 12), DIM, false);
         if (g) {
-            legend.add("● GMRS", STN);
+            legend.addRgb("● GMRS", RadarDraw.gmrsColor(theme));
         } else {
             legend.add("● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB).add("● OTHER", HrlTheme.SEC1);
         }
         c.add(legend.noPress());
+        c.add(button("Full-screen map", HOT, () -> {
+            setMapShow(gmrsMode() ? "gmrs" : "ham");
+            openMap(true);
+        }));
         c.add(button("Map underneath: " + (map ? "ON" : "OFF (radar only)"), map ? HOT : SEC0, () -> {
             prefs.edit().putBoolean(KEY_RADAR_MAP, !prefs.getBoolean(KEY_RADAR_MAP, true)).apply();
             render(false);
         }));
         if (map) {
             String state = radarRes == null ? "" : radarRes.tilesMissing == 0 ? ""
-                    : tiles().offline() ? (radarRes.tilesShown > 0 ? "Some map missing: offline, showing what's saved"
+                    : tiles().store.offline() ? (radarRes.tilesShown > 0 ? "Offline: showing the map that's saved"
                     : "Offline: radar only until there's internet") : "Loading the map...";
             if (!state.isEmpty()) c.add(new TermView.Row().add(" " + fit(state, W - 1), DIM, false).noPress());
-            TermView.Row attr = new TermView.Row().add(" Map © OpenStreetMap contributors", SUB, false);
-            attr.tap = col -> openUrl("https://www.openstreetmap.org/copyright");
-            attr.pressTok = SEC0;
-            c.add(attr);
+            credit(c, SUB);
         }
         c.add(blank());
 
@@ -2722,6 +2781,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             String extra = r.accessTag().isEmpty() ? "" : " [" + r.accessTag() + "]";
             for (String l : wrap(where + r.place() + extra, W - 2)) c.add(new TermView.Row().add(" " + l, SUB, false).noPress());
             c.add(button(on ? "Unmark this repeater" : "Mark this repeater", on ? SEC0 : HOT, () -> toggleMark(r)));
+            c.add(button("Details", SEC0, () -> openDetail(r)));
         } else {
             para(c, radarReps.isEmpty() ? "No repeaters in range. Try FARTHER, more bands (Search), or FM only off."
                     : "Tap a blip to see that repeater and mark it. Marked repeaters get a ring.", DIM);
@@ -2729,6 +2789,1053 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
         c.add(blank());
         frame(rows, c);
+    }
+
+    // ================================================================ the full-screen map
+
+    static final String KEY_MAP_SHOW = "mapShow";                       // "ham", "gmrs" or "both"
+    static final String KEY_MAP_LAT = "mapLat", KEY_MAP_LON = "mapLon", KEY_MAP_ZOOM = "mapZoom";
+    private LinearLayout mapBox;
+    private TermView mapTop, mapBottom;
+    private RepeaterMapView mapView;
+    private boolean mapPlaced;                          // the map has been somewhere: keep it there
+    private String mapShown = "";                       // "map" or "tripmap", whichever the view holds now
+    private Repeater mapSel;                            // the picked pin
+    private String pinsFor = "";                        // what the pins were made from
+    private int pinCount;
+    private List<Pins.Pin> groupPins = new ArrayList<>();
+    private Repeater spotFor;                           // setting this repeater's exact spot on the map
+
+    private static final class Tab {
+        final String label;
+        final int tok;
+        final boolean on;
+        final Runnable act;
+
+        Tab(String label, int tok, boolean on, Runnable act) {
+            this.label = label;
+            this.tok = tok;
+            this.on = on;
+            this.act = act;
+        }
+    }
+
+    /** Buttons side by side, with a blank row under them that counts too, so they're easy to hit. */
+    private void tabs(List<TermView.Row> rows, Tab... tabs) {
+        TermView.Row r = new TermView.Row().add(" ", SEC0);
+        final int[] to = new int[tabs.length];
+        int at = 1;
+        for (int i = 0; i < tabs.length; i++) {
+            String s = "[ " + tabs[i].label + " ]";
+            r.add(s, tabs[i].tok, true, tabs[i].on);
+            at += s.length();
+            to[i] = at;
+            if (i < tabs.length - 1) {
+                r.add(" ", SEC0);
+                at++;
+            }
+        }
+        r.noPress();
+        r.tap = col -> {
+            for (int i = 0; i < to.length; i++) if (col <= to[i]) {
+                tabs[i].act.run();
+                return;
+            }
+        };
+        TermView.Row under = new TermView.Row().noPress();
+        under.tap = r.tap;
+        rows.add(r);
+        rows.add(under);
+    }
+
+    private boolean onMap() {
+        return screen.equals("map") || screen.equals("tripmap");
+    }
+
+    private String mapShow() {
+        return prefs.getString(KEY_MAP_SHOW, gmrsMode() ? "gmrs" : "ham");
+    }
+
+    private void setMapShow(String s) {
+        prefs.edit().putString(KEY_MAP_SHOW, s).apply();
+        render(false);
+    }
+
+    private void makeMapView() {
+        mapBox = new LinearLayout(this);
+        mapBox.setOrientation(LinearLayout.VERTICAL);
+        mapTop = new TermView(this, regular, bold);
+        mapBottom = new TermView(this, regular, bold);
+        mapView = new RepeaterMapView(this, regular, bold, theme, getResources().getDisplayMetrics().density, new RepeaterMapView.Listener() {
+            @Override
+            public void onPins(Pins.Group g) {
+                if (spotFor != null) return;
+                if (g.pins.size() > 1) {
+                    groupPins = new ArrayList<>(g.pins);
+                    go("group");
+                } else {
+                    mapSel = g.pins.get(0).r;
+                    render(false);
+                }
+            }
+
+            @Override
+            public void onNothing() {
+                if (mapSel == null) return;
+                mapSel = null;
+                render(false);
+            }
+        });
+        mapBox.addView(mapTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mapBox.addView(mapView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        mapBox.addView(mapBottom, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mapBox.setVisibility(View.GONE);
+    }
+
+    /** The map screens: a slim bar, the map, and a panel for the picked pin. */
+    private void renderMap() {
+        boolean tripMap = screen.equals("tripmap");
+        mapView.setLook(theme, prefs.getBoolean(KEY_RADAR_MAP, true) ? tiles() : null, true, km());
+        mapView.setMe(hasLoc() ? new double[]{locLat(), locLon()} : null);
+        mapView.setCrosshair(spotFor != null && !tripMap);
+        List<TermView.Row> top = new ArrayList<>(), bot = new ArrayList<>();
+        if (tripMap) buildTripMap(top, bot);
+        else buildMap(top, bot);
+        mapView.setSelected(spotFor != null ? spotFor : mapSel);
+        mapTop.setTheme(theme, crt);
+        mapTop.setContent(top, null);
+        mapBottom.setTheme(theme, crt);
+        mapBottom.setContent(bot, null);
+    }
+
+    private void openMap(boolean atLocation) {
+        if (atLocation && hasLoc()) {
+            holdMap();
+            mapView.center(locLat(), locLon(), radiusKm());
+        }
+        go("map");
+    }
+
+    /** The view is about to show the repeater map at a place of its own choosing. */
+    private void holdMap() {
+        mapShown = "map";
+        mapPlaced = true;
+        pinsFor = "";
+        mapView.setTrip(null);
+    }
+
+    private void placeMap() {
+        if (mapPlaced) return;
+        mapPlaced = true;
+        double la = prefs.getFloat(KEY_MAP_LAT, 999), lo = prefs.getFloat(KEY_MAP_LON, 999), z = prefs.getFloat(KEY_MAP_ZOOM, 0);
+        if (la < 90 && z > 0) {
+            mapView.place(la, lo, z);
+        } else if (hasLoc()) {
+            mapView.center(locLat(), locLon(), radiusKm());
+        } else {
+            mapView.center(39, -97, 2200);
+        }
+    }
+
+    private void saveMapPlace() {
+        if (!mapPlaced || mapShown.equals("tripmap") || mapView.getWidth() == 0) return;
+        double[] m = mapView.middle();
+        prefs.edit().putFloat(KEY_MAP_LAT, (float) m[0]).putFloat(KEY_MAP_LON, (float) m[1]).putFloat(KEY_MAP_ZOOM, (float) mapView.zoom).apply();
+    }
+
+    private void buildMap(List<TermView.Row> top, List<TermView.Row> bot) {
+        if (!mapShown.equals("map")) {
+            holdMap();
+            mapPlaced = false;              // coming from the trip map: back to where this one was
+        }
+        placeMap();
+        makePins();
+        if (spotFor != null) {
+            top.add(new TermView.Row().add(" ", SEC0).add(" SET THE EXACT SPOT ", HOT, true, true).noPress());
+            top.add(new TermView.Row().add(" " + fit(spotFor.call + "  " + spotFor.place(), COLS - 2), SUB, false).noPress());
+            bot.add(new TermView.Row().add(" Move the map: put the cross on the spot.", DIM, false).noPress());
+            tabs(bot, new Tab("SET IT HERE", HOT, false, () -> {
+                double[] m = mapView.middle();
+                Repeater r = spotFor;
+                spotFor = null;
+                setSpot(r, m);
+                onBackPressed();
+            }), new Tab("CANCEL", DIM, false, this::onBackPressed));
+            return;
+        }
+        String show = mapShow();
+        String n = String.format(Locale.US, "%,d", pinCount) + (listsLoading ? " loading" : "");
+        top.add(new TermView.Row().add(" ", SEC0).add(" REPEATER MAP ", HOT, true, true)
+                .add(pad("", COLS - 16 - n.length()), SEC0).add(n, SUB, false).noPress());
+        tabs(top, new Tab("HAM", SEC0, show.equals("ham"), () -> setMapShow("ham")),
+                new Tab("GMRS", SEC0, show.equals("gmrs"), () -> setMapShow("gmrs")),
+                new Tab("BOTH", SEC0, show.equals("both"), () -> setMapShow("both")),
+                new Tab("BAND", SUB, false, () -> go("bands")),
+                new Tab("MENU", HOT, false, this::mapMenu));
+        if (mapSel != null) {
+            pinRows(bot, mapSel);
+            boolean on = marks().contains(mapSel.key());
+            final Repeater r = mapSel;
+            tabs(bot, new Tab(on ? "UNMARK" : "MARK", on ? SEC0 : HOT, false, () -> toggleMark(r)),
+                    new Tab("DETAILS", HOT, false, () -> openDetail(r)),
+                    new Tab("LINE OF SIGHT", HOT, false, () -> openSight(r)));
+        } else {
+            bot.add(new TermView.Row().add(" ● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB)
+                    .addRgb("● GMRS ", RadarDraw.gmrsColor(theme)).noPress());
+            bot.add(new TermView.Row().add(" ○ marked  □ in radio  ┌ same channel", DIM, false).noPress());
+            bot.add(new TermView.Row().add(" " + fit(hintShown = mapHint(), COLS - 2), SUB, false).noPress());
+        }
+    }
+
+    private String hintShown = "";
+
+    private String mapHint() {
+        if (listsLoading) return "Loading the repeater lists...";
+        if (pinCount == 0) return "No pins: pick a band, or turn FM only off";
+        if (prefs.getBoolean(KEY_RADAR_MAP, true)) {
+            MapPaint.Count c = mapView.tileCount();
+            if (c.missing + c.coarse > 0 && tiles().store.offline()) {
+                return c.shown > 0 ? "Offline: showing the map that's saved" : "Offline, no map here. Pins still work.";
+            }
+        }
+        return "Tap a pin. Tap a number to spread it out.";
+    }
+
+    /** Three lines about the picked repeater. */
+    private void pinRows(List<TermView.Row> c, Repeater r) {
+        c.add(new TermView.Row().add(" " + pad(fit(r.call.isEmpty() ? "?" : r.call, 12), 13), HOT).add(r.freq() + " ", SEC0)
+                .add(pad(r.offset(), 8), SUB).add(fit(r.tone(), 13), STN).noPress());
+        String where = hasLoc() && r.hasLoc() ? dist(Geo.km(locLat(), locLon(), r.lat, r.lon)) + " "
+                + Geo.compass(Geo.bearing(locLat(), locLon(), r.lat, r.lon)) + "  " : "";
+        c.add(new TermView.Row().add(" " + fit(where + r.place() + (r.accessTag().isEmpty() ? "" : " [" + r.accessTag() + "]"), COLS - 2), SUB, false).noPress());
+        String radio = radioText(r);
+        String rough = r.where == Repeater.ROUGH && !r.spot ? "Rough spot: its town's center" : "";
+        c.add(new TermView.Row().add(" " + fit(!radio.isEmpty() ? radio : rough, COLS - 2), !radio.isEmpty() ? STN : DIM, false).noPress());
+    }
+
+    private void mapMenu() {
+        boolean map = prefs.getBoolean(KEY_RADAR_MAP, true), fm = prefs.getBoolean(KEY_FMONLY, true);
+        menuDialog("MAP", null, new String[]{"Go to my location", "Radar view", "Save this area for offline", "Offline maps",
+                "Map underneath: " + (map ? "ON" : "OFF"), "FM only: " + (fm ? "ON" : "OFF"), "Search location"}, -1, "CLOSE", w -> {
+            switch (w) {
+                case 0:
+                    if (hasLoc()) mapView.center(locLat(), locLon(), radiusKm());
+                    else go("loc");
+                    break;
+                case 1: go("radar"); break;
+                case 2: startSave(false); break;
+                case 3: go("areas"); break;
+                case 4: prefs.edit().putBoolean(KEY_RADAR_MAP, !map).apply(); render(false); break;
+                case 5: prefs.edit().putBoolean(KEY_FMONLY, !fm).apply(); render(false); break;
+                default: go("loc");
+            }
+        });
+    }
+
+    private List<Channel> radioChannels() {
+        List<Channel> l = new ArrayList<>();
+        synchronized (channels) {
+            for (Channel ch : channels) if (!ch.isEmpty()) l.add(ch);
+        }
+        return l;
+    }
+
+    /** Does the channel's name say it's this repeater? Many repeaters share frequencies and tone, GMRS above all. */
+    private boolean named(Channel ch, Repeater r) {
+        String n = ch.name().trim();
+        if (n.isEmpty()) return false;
+        return n.equalsIgnoreCase(nameFor(r).trim()) || n.equalsIgnoreCase(r.channelName().trim())
+                || (r.call.length() >= 4 && n.toUpperCase(Locale.US).contains(r.call.toUpperCase(Locale.US)));
+    }
+
+    /** "In the radio: channel 12", "Same channel as CH 12 (PALOMAR)", or "". */
+    private String radioText(Repeater r) {
+        Channel same = null;
+        for (Channel ch : radioChannels()) {
+            if (TripPlanner.inRadio(Collections.singletonList(ch), r) == null) continue;
+            if (named(ch, r)) return "In the radio: channel " + (ch.id + 1);
+            if (same == null) same = ch;
+        }
+        return same == null ? "" : "Same channel as CH " + (same.id + 1) + (same.name().isEmpty() ? "" : " (" + same.name() + ")");
+    }
+
+    /** Pins for everything that passes the filters, anywhere: the map isn't tied to the search radius. */
+    private void makePins() {
+        Set<String> m = marks(), bs = bands();
+        String show = mapShow();
+        boolean fm = prefs.getBoolean(KEY_FMONLY, true);
+        List<Channel> radio = radioChannels();
+        StringBuilder sig = new StringBuilder(show).append(new java.util.TreeSet<>(bs)).append(fm).append(m.hashCode()).append(listsLoading)
+                .append(Repeaters.ham.size()).append('/').append(Repeaters.gmrs.size()).append('/').append(Repeaters.mine.size())
+                .append(spotVersion).append(listVersion).append(naming());
+        for (Channel ch : radio) sig.append(ch.id).append(ch.rxHz).append(ch.txHz).append(ch.txSub).append(ch.name());
+        if (sig.toString().equals(pinsFor)) return;
+        pinsFor = sig.toString();
+        List<Pins.Pin> out = new ArrayList<>();
+        for (Repeater r : Repeaters.filtered(!show.equals("gmrs"), !show.equals("ham"), bs, fm)) {
+            Pins.Pin p = new Pins.Pin(r);
+            p.marked = !m.isEmpty() && m.contains(r.key());
+            for (Channel ch : radio) {
+                if (Math.abs(ch.rxHz - r.outHz) >= 500 || TripPlanner.inRadio(Collections.singletonList(ch), r) == null) continue;
+                p.sameChannel = true;
+                if (named(ch, r)) p.inRadio = true;
+            }
+            out.add(p);
+        }
+        pinCount = out.size();
+        if (mapSel != null) {                       // the lists were loaded again: hold on to the picked one
+            Repeater now = null;
+            for (Pins.Pin p : out) if (p.r == mapSel || p.r.spotKey().equals(mapSel.spotKey())) now = p.r;
+            mapSel = now;
+        }
+        mapView.setPins(out, new ArrayList<>());
+    }
+
+    /** Several repeaters on one spot: pick one from a list. */
+    private void buildGroup(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "ON THIS SPOT", groupPins.size() + " repeaters listed at one point");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        para(c, "Tap one to pick it on the map.", DIM);
+        c.add(blank());
+        Set<String> m = marks();
+        for (int i = 0; i < groupPins.size(); i++) {
+            Pins.Pin p = groupPins.get(i);
+            Repeater r = p.r;
+            boolean on = m.contains(r.key());
+            TermView.Tap t = col -> {
+                mapSel = r;
+                onBackPressed();
+            };
+            TermView.Row a = new TermView.Row().add(p.number > 0 ? pad("" + p.number, 4) : on ? "[x] " : " ►  ", on || p.number > 0 ? HOT : SEC0)
+                    .add(pad(fit(r.call.isEmpty() ? "?" : r.call, 11), 12), on ? HOT : HrlTheme.sec(i), true)
+                    .add(r.freq() + " ", SEC0, false).add(pad(r.offset(), 8), SUB, false).add(fit(r.tone(), W - 32), STN, false);
+            TermView.Row b = new TermView.Row().add("    " + fit(r.band() + "  " + r.place(), W - 4), DIM, false);
+            a.tap = t;
+            b.tap = t;
+            a.pressTok = b.pressTok = SEC0;
+            c.add(a);
+            c.add(b);
+            c.add(blank());
+        }
+        frame(rows, c);
+    }
+
+    // ================================================================ one repeater's details
+
+    private Repeater det;
+    private SharedPreferences spots, ants;              // exact spots and antenna heights the user set
+    private int spotVersion;
+    private volatile int listVersion;
+
+    private void openDetail(Repeater r) {
+        det = r;
+        go("detail");
+    }
+
+    private void detRow(List<TermView.Row> c, String label, String value, int tok) {
+        List<String> l = wrap(value, W - 10);
+        for (int i = 0; i < l.size(); i++) c.add(new TermView.Row().add(pad(i == 0 ? label : "", 10), SEC0).add(l.get(i), tok, false).noPress());
+    }
+
+    private void buildDetail(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        Repeater r = det;
+        List<TermView.Row> c = new ArrayList<>();
+        if (r == null) {
+            pageHeader(rows, imgs, "DETAILS", "Nothing picked");
+            frame(rows, c);
+            return;
+        }
+        pageHeader(rows, imgs, fit(r.call.isEmpty() ? "REPEATER" : r.call.toUpperCase(Locale.US), 24), r.place());
+        c.add(blank());
+        detRow(c, "LISTEN", r.freq() + " MHz", HOT);
+        detRow(c, "TRANSMIT", String.format(Locale.US, "%.3f MHz (%s)", r.txHz() / 1e6, r.offset()), txOutOfBand(r) ? ALERT : SEC0);
+        String rx = Channel.subAudio(r.rxTone);
+        detRow(c, "TONE", (r.txTone == 0 ? (r.access.toLowerCase(Locale.US).contains("tone unlisted") ? "not published" : "none") : r.tone())
+                + (rx.isEmpty() ? "" : "  (receive " + rx + ")"), STN);
+        detRow(c, "BAND", r.band() + (r.mode.isEmpty() ? "" : "  ·  " + r.mode), SEC0);
+        if (!r.access.isEmpty()) detRow(c, "ACCESS", r.access, SEC0);
+        if (hasLoc() && r.hasLoc()) {
+            double b = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+            detRow(c, "FROM YOU", dist(Geo.km(locLat(), locLon(), r.lat, r.lon)) + " " + Geo.compass(b) + String.format(Locale.US, " (%.0f°)", b), SUB);
+        }
+        if (r.hasLoc()) detRow(c, "SPOT", String.format(Locale.US, "%.4f, %.4f  %s", r.lat, r.lon, Geo.grid(r.lat, r.lon)), SUB);
+        if (r.spot) detRow(c, "", "Set by you", HOT);
+        else if (r.where == Repeater.ROUGH) detRow(c, "", "Rough: this is its town's center, not the repeater", ALERT);
+        else if (r.where == Repeater.CHECK) detRow(c, "", "Check it: several listings share this exact point, or it's rounded", ALERT);
+        detRow(c, "ANTENNA", antText(r), SUB);
+        String radio = radioText(r);
+        detRow(c, "RADIO", !radio.isEmpty() ? radio : channels.isEmpty() ? "not read yet" : "not in this group", !radio.isEmpty() ? STN : DIM);
+        c.add(blank());
+        boolean on = marks().contains(r.key());
+        c.add(button(on ? "Unmark this repeater" : "Mark this repeater", on ? SEC0 : HOT, () -> toggleMark(r)));
+        if (r.hasLoc()) {
+            c.add(button("Check line of sight", HOT, () -> openSight(r)));
+            c.add(button("Show on the map", SEC0, () -> {
+                mapSel = r;
+                holdMap();
+                mapView.center(r.lat, r.lon, 8);
+                go("map");
+            }));
+        }
+        if (r.mine) {
+            c.add(button("Edit this repeater", SEC0, () -> openForm(r)));
+        } else {
+            c.add(button("Set its exact spot", r.where == Repeater.GOOD || r.spot ? SEC0 : HOT, () -> spotMenu(r)));
+            if (r.spot) c.add(button("Back to the listed spot", SEC0, () -> setSpot(r, null)));
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void spotMenu(Repeater r) {
+        menuDialog("EXACT SPOT", "Where the antenna really is. Kept on this phone, and used for the map, distances and line of sight.",
+                new String[]{"Pick it on the map", "Type lat/lon or a grid", "Use my GPS: I'm there now"}, -1, "CANCEL", w -> {
+                    if (w == 0) {
+                        spotFor = r;
+                        holdMap();
+                        mapView.center(r.lat, r.lon, 6);
+                        go("map");
+                    } else if (w == 1) {
+                        askPlace("EXACT SPOT", ll -> setSpot(r, ll));
+                    } else {
+                        gps(l -> setSpot(r, new double[]{l.getLatitude(), l.getLongitude()}));
+                    }
+                });
+    }
+
+    /** Lat/lon or a 6-character grid square, typed in. */
+    private void askPlace(String title, java.util.function.Consumer<double[]> then) {
+        textDialog(title, "Decimal degrees, e.g. 33.3558, -116.8628, or a grid square like DM13jc.", "", false, v -> {
+            double[] ll = Geo.parseLatLon(v);
+            if (ll == null) ll = Geo.gridToLatLon(v);
+            if (ll == null) {
+                showMessage("Use two numbers like 33.14, -117.16, or a grid square", ALERT);
+                return false;
+            }
+            then.accept(ll);
+            return true;
+        });
+    }
+
+    private void setSpot(Repeater r, double[] ll) {
+        SharedPreferences.Editor e = spots.edit();
+        if (ll == null) e.remove(r.spotKey());
+        else e.putString(r.spotKey(), String.format(Locale.US, "%.6f, %.6f", ll[0], ll[1]));
+        e.apply();
+        r.spot = ll != null;
+        r.lat = ll != null ? ll[0] : r.listLat;
+        r.lon = ll != null ? ll[1] : r.listLon;
+        if (hasLoc()) {
+            r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
+            r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+        }
+        spotVersion++;
+        showMessage(ll != null ? "Spot saved for " + r.call : "Back to the listed spot", HOT);
+        render(false);
+    }
+
+    // ================================================================ line of sight
+
+    static final String KEY_ANT_ME = "antMe", KEY_ANT_RPT = "antRpt";   // metres
+    static final String KEY_SIGHT_FROM = "sightFrom";                   // "lat,lon|label", or empty for the search location
+    private TileCache terrainStore;
+    private Terrain terrain;
+    private Repeater sightRep;
+    private Sight.Result sight;
+    private String sightKey = "", sightBusyKey = "", sightError = "";
+    private Bitmap sightBmp;
+
+    private double antMe() {
+        return prefs.getFloat(KEY_ANT_ME, (float) (5 * 0.3048));
+    }
+
+    private double antDefault() {
+        return prefs.getFloat(KEY_ANT_RPT, (float) (50 * 0.3048));
+    }
+
+    private double antOf(Repeater r) {
+        float mine = ants.getFloat(r.key(), -1);
+        return mine >= 0 ? mine : !Double.isNaN(r.agl) ? r.agl : antDefault();
+    }
+
+    private String height(double m) {
+        double v = km() ? m : m / 0.3048;
+        return (Math.abs(v - Math.rint(v)) < 0.05 || v >= 20 ? String.format(Locale.US, "%,d", Math.round(v)) : String.format(Locale.US, "%.1f", v)) + (km() ? " m" : " ft");
+    }
+
+    private String antText(Repeater r) {
+        return height(antOf(r)) + (ants.getFloat(r.key(), -1) >= 0 ? " (set by you)" : !Double.isNaN(r.agl) ? " (from the listing)" : " (a guess: not listed)");
+    }
+
+    private void askHeight(String title, String info, double now, java.util.function.DoubleConsumer then) {
+        double v = km() ? now : now / 0.3048;
+        textDialog(title, info + " In " + (km() ? "meters" : "feet") + " above the ground.",
+                Math.abs(v - Math.rint(v)) < 0.05 ? String.valueOf(Math.round(v)) : String.format(Locale.US, "%.1f", v), false, s -> {
+                    double x = Repeaters.num(s);
+                    if (Double.isNaN(x) || x < 0 || x > (km() ? 700 : 2300)) {
+                        showMessage("Use a height like " + (km() ? "2 or 15" : "5 or 50"), ALERT);
+                        return false;
+                    }
+                    then.accept(km() ? x : x * 0.3048);
+                    render(false);
+                    return true;
+                });
+    }
+
+    private double[] sightFrom() {
+        String s = prefs.getString(KEY_SIGHT_FROM, "");
+        int i = s.indexOf('|');
+        double[] ll = i > 0 ? Geo.parseLatLon(s.substring(0, i)) : null;
+        return ll != null ? ll : hasLoc() ? new double[]{locLat(), locLon()} : null;
+    }
+
+    private String sightFromLabel() {
+        String s = prefs.getString(KEY_SIGHT_FROM, "");
+        int i = s.indexOf('|');
+        return i > 0 ? s.substring(i + 1) : hasLoc() ? locLabel() : "not set: tap";
+    }
+
+    private void setSightFrom(double[] ll, String label) {
+        prefs.edit().putString(KEY_SIGHT_FROM, ll == null ? "" : String.format(Locale.US, "%.6f,%.6f|%s", ll[0], ll[1], label)).apply();
+        render(false);
+    }
+
+    private void openSight(Repeater r) {
+        if (!r.hasLoc()) {
+            showMessage("This repeater has no location", ALERT);
+            return;
+        }
+        sightRep = r;
+        go("sight");
+    }
+
+    private TileCache terrainStore() {
+        if (terrainStore == null) {
+            terrainStore = new TileCache(getCacheDir(), areasDir(), "terrain", "png", 600, versionName(), MapSource.TERRAIN, (z, x, y) -> { });
+            terrain = new Terrain((z, x, y) -> {
+                byte[] d = terrainStore.read(z, x, y);
+                if (d == null || d.length == 0) return null;
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                o.inScaled = false;
+                Bitmap b = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, o);
+                if (b == null || b.getWidth() != 256 || b.getHeight() != 256) return null;
+                int[] px = new int[65536];
+                b.getPixels(px, 0, 256, 0, 0, 256, 256);
+                b.recycle();
+                return px;
+            });
+        }
+        return terrainStore;
+    }
+
+    /** Works the path out in the background: gets any terrain that isn't on the phone, then does the math. */
+    private void workOutSight(String key, double[] from, Repeater r, double me, double rpt) {
+        sightBusyKey = key;
+        sightError = "";
+        final double lat = r.lat, lon = r.lon, hz = r.outHz;
+        final TileCache store = terrainStore();
+        new Thread(() -> {
+            String err = "";
+            Sight.Result res = null;
+            try {
+                if (Geo.km(from[0], from[1], lat, lon) > Sight.MAX_KM) throw new IOException("That's over " + dist(Sight.MAX_KM) + ": too far to check.");
+                List<Long> need = new ArrayList<>();
+                for (long id : Terrain.along(from[0], from[1], lat, lon)) {
+                    int[] t = MapMath.tileOf(id);
+                    if (store.find(t[0], t[1], t[2]) == null) need.add(id);
+                }
+                ExecutorService p = Executors.newFixedThreadPool(4);
+                List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+                for (long id : need) jobs.add(p.submit(() -> {
+                    int[] t = MapMath.tileOf(id);
+                    return store.fetch(t[0], t[1], t[2]);
+                }));
+                p.shutdown();
+                try {
+                    for (java.util.concurrent.Future<?> f : jobs) f.get();
+                } catch (Exception e) {
+                    p.shutdownNow();
+                    onLog("terrain: " + e.getMessage());
+                    throw new IOException("Needs the ground heights for this path, and they couldn't be downloaded. Check the internet, "
+                            + "or save the area with terrain before you go.");
+                }
+                synchronized (terrain) {
+                    res = Sight.check(terrain::height, from[0], from[1], me, lat, lon, rpt, hz);
+                }
+                if (res.verdict == Sight.NO_DATA) throw new IOException("There are no ground heights for part of this path.");
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String error = err;
+            final Sight.Result done = res;
+            runOnUiThread(() -> {
+                if (!key.equals(sightBusyKey)) return;         // something changed while it worked
+                sightBusyKey = "";
+                sightKey = key;
+                sightError = error == null ? "error" : error;
+                sight = sightError.isEmpty() ? done : null;
+                if (screen.equals("sight")) render(false);
+            });
+        }).start();
+    }
+
+    private void buildSight(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        final Repeater r = sightRep;
+        pageHeader(rows, imgs, "LINE OF SIGHT", r == null ? "" : "You to " + r.call + ", " + r.freq() + " MHz");
+        if (r == null) return;
+        double[] from = sightFrom();
+        double me = antMe(), rpt = antOf(r);
+        String key = from == null ? "" : String.format(Locale.US, "%.6f,%.6f,%.6f,%.6f,%.2f,%.2f,%d", from[0], from[1], r.lat, r.lon, me, rpt, r.outHz);
+        if (from != null && !key.equals(sightKey) && !key.equals(sightBusyKey)) workOutSight(key, from, r, me, rpt);
+        boolean ready = from != null && key.equals(sightKey);
+
+        List<TermView.Row> c = new ArrayList<>();
+        if (from == null) {
+            c.add(new TermView.Row().add(" SET WHERE YOU ARE FIRST", ALERT).noPress());
+        } else if (!ready) {
+            c.add(new TermView.Row().add(" Checking the ground...", HOT).noPress());
+        } else if (sight == null) {
+            for (String l : wrap(sightError, COLS - 2)) c.add(new TermView.Row().add(" " + l, ALERT, false).noPress());
+        } else {
+            sightAnswer(c, r, sight);
+        }
+        c.add(new TermView.Row().noPress());
+        rows.addAll(c);
+
+        if (ready && sight != null) {
+            float cw = body.charWidth() > 0 ? body.charWidth() : 10f, lh = body.lineHeight() > 0 ? body.lineHeight() : 20f;
+            int hRows = Math.max(10, Math.round(COLS * cw * 0.55f / lh));
+            int bw = Math.max(200, Math.round(COLS * cw)), bh = Math.max(110, Math.round(hRows * lh));
+            if (sightBmp == null || sightBmp.getWidth() != bw || sightBmp.getHeight() != bh) sightBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            SightDraw.draw(sightBmp, theme, bold, sight, me, rpt, km(), fit(r.call.isEmpty() ? "REPEATER" : r.call, 12));
+            imgs.add(new TermView.Img(sightBmp, 0, rows.size(), COLS, hRows));
+            for (int i = 0; i < hRows; i++) rows.add(new TermView.Row().noPress());
+            rows.add(new TermView.Row().add(" ▲ worst spot   shaded = room it needs", DIM, false).noPress());
+            rows.add(new TermView.Row().noPress());
+        }
+
+        List<TermView.Row> f = new ArrayList<>();
+        f.add(tripField("YOU", sightFromLabel(), from == null ? ALERT : HOT, () -> menuDialog("WHERE YOU ARE", "For line of sight only.",
+                new String[]{"Use phone GPS", "Type lat/lon or a grid", "Use my search location"}, -1, "CANCEL", w -> {
+                    if (w == 0) gps(l -> setSightFrom(new double[]{l.getLatitude(), l.getLongitude()}, "GPS " + Geo.grid(l.getLatitude(), l.getLongitude())));
+                    else if (w == 1) askPlace("WHERE YOU ARE", ll -> setSightFrom(ll, String.format(Locale.US, "%.4f, %.4f", ll[0], ll[1])));
+                    else if (hasLoc()) setSightFrom(null, "");
+                    else go("loc");
+                })));
+        f.add(tripField("YOURS", height(me) + " antenna", HOT, () -> askHeight("YOUR ANTENNA", "A handheld is about 5 ft (1.5 m) up.", me,
+                v -> prefs.edit().putFloat(KEY_ANT_ME, (float) v).apply())));
+        f.add(tripField("THEIRS", antText(r), HOT, () -> menuDialog("REPEATER ANTENNA", "Few listings give a height, so the rest use a default.",
+                new String[]{"Set it for " + fit(r.call, 12), "Change the default", "Back to the listing"}, -1, "CANCEL", w -> {
+                    if (w == 0) askHeight("ANTENNA OF " + fit(r.call, 12), "How high the antenna is on its tower or building.", rpt,
+                            v -> ants.edit().putFloat(r.key(), (float) v).apply());
+                    else if (w == 1) askHeight("DEFAULT HEIGHT", "Used for every repeater whose height isn't known.", antDefault(),
+                            v -> prefs.edit().putFloat(KEY_ANT_RPT, (float) v).apply());
+                    else {
+                        ants.edit().remove(r.key()).apply();
+                        render(false);
+                    }
+                })));
+        f.add(tripField("SPOT", r.spot ? "exact, set by you" : r.where == Repeater.ROUGH ? "rough: town center. Tap to fix"
+                : r.where == Repeater.CHECK ? "check it. Tap to fix" : "from the listing", r.spot || r.where == Repeater.GOOD ? SUB : ALERT, () -> {
+            if (r.mine) openForm(r);
+            else spotMenu(r);
+        }));
+        f.add(blank());
+        para(f, "An estimate from the bare ground only. It doesn't count trees or buildings, and the height data can be off by a few meters.", ALERT);
+        f.add(blank());
+        para(f, "It allows for the earth's curve and for the room a signal needs at this frequency.", DIM);
+        TermView.Row credit = new TermView.Row();
+        for (String l : wrap(MapSource.TERRAIN_CREDIT, W)) {
+            credit = new TermView.Row().add(l, DIM, false);
+            credit.tap = col -> openUrl(MapSource.TERRAIN_URL);
+            credit.pressTok = DIM;
+            f.add(credit);
+        }
+        f.add(blank());
+        frame(rows, f);
+    }
+
+    /** The plain answer. */
+    private void sightAnswer(List<TermView.Row> c, Repeater r, Sight.Result s) {
+        boolean rough = !r.spot && r.where != Repeater.GOOD;
+        if (rough) {
+            for (String l : wrap(r.where == Repeater.ROUGH ? "ROUGH LOCATION, DON'T TRUST THIS: it's placed at its town's center. Set its exact spot below."
+                    : "CHECK THE SPOT: several listings share this exact point, or it's rounded.", COLS - 2)) {
+                c.add(new TermView.Row().add(" " + l, ALERT, true).noPress());
+            }
+            c.add(new TermView.Row().noPress());
+        }
+        String head, more;
+        int tok;
+        String at = s.worst < 0 ? "" : dist(s.dist[s.worst] / 1000);
+        if (s.verdict == Sight.CLEAR) {
+            head = " CLEAR ";
+            tok = STN;
+            more = "The ground doesn't block the path to " + r.call + ".";
+        } else if (s.verdict == Sight.BORDERLINE) {
+            head = " BORDERLINE ";
+            tok = HOT;
+            more = "The path clears the ground, but only just. The tightest spot is " + at + " from you, with "
+                    + height(Math.max(0, s.clearance)) + " to spare. Try higher ground or a higher antenna.";
+        } else {
+            head = " BLOCKED ";
+            tok = ALERT;
+            more = "The ground is in the way. The worst spot is " + at + " from you, about " + height(Math.max(0, -s.clearance)) + " too high. "
+                    + (s.lossDb <= 12 ? "That's a small bump: signals bend a little, so it may still get through."
+                    : "It costs the signal about " + Math.round(s.lossDb) + " dB or more, so don't count on it.");
+        }
+        c.add(new TermView.Row().add(" ", SEC0).add(head, tok, true, true).add("  " + dist(s.km) + " "
+                + Geo.compass(Geo.bearing(sightFrom()[0], sightFrom()[1], r.lat, r.lon)), SUB, false).noPress());
+        for (String l : wrap(more, COLS - 2)) c.add(new TermView.Row().add(" " + l, SEC0, false).noPress());
+    }
+
+    // ================================================================ maps saved for offline use
+
+    private MapAreas.Area saving;                       // being set up on the Save screen
+    private boolean savingTrip;
+    private double[] savingBox;
+    private volatile MapAreas.Area dlArea;              // downloading now
+    private AtomicBoolean areaCancel;
+    private long areaDrawn, seenBytes, seenAt;
+
+    private File areasDir() {
+        return new File(getFilesDir(), "areas");
+    }
+
+    private void startSave(boolean ofTrip) {
+        if (dlArea != null) {
+            showMessage("Another download is running", ALERT);
+            go("areas");
+            return;
+        }
+        savingTrip = ofTrip;
+        savingBox = ofTrip ? null : mapView.box();
+        double[] m = mapView.middle();
+        String near = ofTrip ? trip.from + " to " + trip.to : Repeaters.nearestTown(m[0], m[1]);
+        makeSaving(near.isEmpty() ? "Grid " + Geo.grid(m[0], m[1]) : near, MapAreas.ROADS, true);
+        go("save");
+    }
+
+    private void makeSaving(String name, int zoom, boolean withTerrain) {
+        saving = savingTrip ? MapAreas.trip(areasDir(), name, trip.route.coords, zoom, zoom == MapAreas.STREETS ? 5 : 16, withTerrain, 32)
+                : MapAreas.box(areasDir(), name, savingBox, zoom, withTerrain);
+    }
+
+    /** Who the map is from, in full. Tap for the license. */
+    private void credit(List<TermView.Row> c, int tok) {
+        for (String l : wrap(MapSource.CREDIT, W)) {
+            TermView.Row r = new TermView.Row().add(l, tok, false);
+            r.tap = col -> openUrl(MapSource.CREDIT_URL);
+            r.pressTok = SEC0;
+            c.add(r);
+        }
+    }
+
+    private static String mb(long bytes) {
+        return bytes < 950_000 ? Math.max(bytes > 0 ? 1 : 0, bytes / 1000) + " KB" : bytes < 9_500_000 ? String.format(Locale.US, "%.1f MB", bytes / 1e6)
+                : bytes < 2e9 ? String.format(Locale.US, "%,d MB", Math.round(bytes / 1e6)) : String.format(Locale.US, "%.0f GB", bytes / 1e9);
+    }
+
+    private void buildSave(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        MapAreas.Area a = saving;
+        pageHeader(rows, imgs, "SAVE FOR OFFLINE", savingTrip ? "Along your trip" : "The area on the map");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (a == null) {
+            para(c, "Open the map first.", DIM);
+            frame(rows, c);
+            return;
+        }
+        boolean streets = a.maxZoom == MapAreas.STREETS;
+        c.add(tripField("NAME", a.name, HOT, () -> textDialog("NAME", "What to call this saved map.", a.name, false, v -> {
+            if (v.isEmpty()) return false;
+            a.name = fit(v, 30);
+            render(false);
+            return true;
+        })));
+        c.add(tripField("DETAIL", streets ? "STREETS: every road" : "ROADS: main roads and towns", HOT, () -> {
+            makeSaving(a.name, streets ? MapAreas.ROADS : MapAreas.STREETS, a.terrain);
+            render(false);
+        }));
+        c.add(tripField("TERRAIN", a.terrain ? "YES, for line of sight" : "NO", a.terrain ? HOT : DIM, () -> {
+            makeSaving(a.name, a.maxZoom, !a.terrain);
+            render(false);
+        }));
+        if (savingTrip) c.add(tripField("WIDTH", dist(Math.max(a.mapKm, a.terrain ? a.terrainKm : 0)) + " to each side", SUB, () -> { }));
+        c.add(blank());
+        long room = getFilesDir().getUsableSpace();
+        if (a.tooBig()) {
+            para(c, "That's too big to save at this detail. " + (streets ? "Pick ROADS" : savingTrip ? "Try it without terrain" : "Zoom in")
+                    + (streets && !savingTrip ? ", or zoom in" : "") + " and try again.", ALERT);
+        } else {
+            detRow(c, "SIZE", "about " + mb(a.guessBytes()), HOT);
+            detRow(c, "TILES", String.format(Locale.US, "%,d map", a.mapTotal) + (a.terrain ? String.format(Locale.US, ", %,d terrain", a.terrainTotal) : ""), SUB);
+            int parts = a.guessParts();
+            detRow(c, "DOWNLOADS", parts <= 1 ? "1" : "about " + parts + ", you start each one", parts > 1 ? HOT : SUB);
+            detRow(c, "FREE", mb(room), a.guessBytes() * 1.3 > room ? ALERT : SUB);
+            c.add(blank());
+            para(c, "The size is a guess: cities come out bigger, open country smaller." + (parts > 1
+                    ? " The map server allows 3,000 tiles and 50 MB per download, so a big area takes several." : ""), DIM);
+            c.add(blank());
+            c.add(button("Download it", HOT, () -> {
+                if (saving.guessBytes() * 1.3 > getFilesDir().getUsableSpace()) {
+                    showMessage("Not enough space on the phone", ALERT);
+                    return;
+                }
+                MapAreas.Area go = saving;
+                screen = "areas";                   // Back from the list goes to the map, not here
+                download(go);
+                render(true);
+            }));
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void download(MapAreas.Area a) {
+        if (dlArea != null) {
+            showMessage("Another download is running", ALERT);
+            return;
+        }
+        dlArea = a;
+        final AtomicBoolean cancel = areaCancel = new AtomicBoolean();
+        final TileCache map = tiles().store, ter = terrainStore();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String res = MapAreas.run(a, map, ter, cancel, () -> {
+                long now = System.currentTimeMillis();
+                if (now - areaDrawn < 700) return;
+                areaDrawn = now;
+                handler.post(() -> {
+                    if (screen.equals("areas")) render(false);
+                });
+            });
+            map.areasChanged();
+            ter.areasChanged();
+            onLog("offline map " + a.name + ": " + a.mapDone + "/" + a.mapTotal + " map, " + a.terrainDone + "/" + a.terrainTotal
+                    + " terrain, " + mb(a.bytes) + " " + res);
+            runOnUiThread(() -> {
+                dlArea = null;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                tiles().reset();
+                sightKey = "";
+                showMessage(res.isEmpty() ? a.name + " is saved: " + mb(a.bytes) : res.equals("part") ? "This part is done. Tap Continue for the next one."
+                        : "Not finished: " + res + ". Tap Continue to carry on.", res.isEmpty() ? STN : HOT);
+                if (screen.equals("areas")) render(false);
+            });
+        }).start();
+    }
+
+    private void buildAreas(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        List<MapAreas.Area> list = MapAreas.list(areasDir());
+        MapAreas.Area now = dlArea;
+        long total = 0;
+        for (MapAreas.Area a : list) total += now != null && a.dir.equals(now.dir) ? now.bytes : a.bytes;
+        pageHeader(rows, imgs, "OFFLINE MAPS", list.isEmpty() ? "Nothing saved yet" : list.size() + " saved, " + mb(total));
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        for (int i = 0; i < list.size(); i++) {
+            MapAreas.Area on = list.get(i);
+            final MapAreas.Area a = now != null && on.dir.equals(now.dir) ? now : on;
+            boolean busyNow = a == now;
+            c.add(new TermView.Row().add(pad(a.name, W - 9), HrlTheme.sec(i)).add(String.format(Locale.US, "%9s", mb(a.bytes)), HOT).noPress());
+            String what = (a.maxZoom == MapAreas.STREETS ? "streets" : "roads") + (a.terrain ? " + terrain" : "") + (a.box == null ? "  ·  trip" : "");
+            c.add(text(what + "  ·  " + (a.complete() ? "complete" : (a.mapDone + a.terrainDone) * 100 / Math.max(1, a.mapTotal + a.terrainTotal) + "%"),
+                    a.complete() ? SUB : ALERT));
+            if (busyNow) {
+                c.add(text("Downloading: " + String.format(Locale.US, "%,d of %,d tiles", a.mapDone + a.terrainDone, a.mapTotal + a.terrainTotal), HOT));
+                c.add(button("Stop", ALERT, () -> {
+                    if (areaCancel != null) areaCancel.set(true);
+                }));
+            } else {
+                if (!a.complete()) c.add(button("Continue the download", now == null ? HOT : DIM, () -> {
+                    download(a);
+                    render(false);
+                }));
+                c.add(button("Show on the map", SEC0, () -> showArea(a)));
+                c.add(button("Delete", SEC0, () -> confirm("Delete " + a.name + " and free " + mb(a.bytes) + "?", () -> {
+                    TileCache.delete(a.dir);
+                    tiles().store.areasChanged();
+                    terrainStore().areasChanged();
+                    tiles().reset();
+                    render(false);
+                    showMessage("Deleted " + a.name, DIM);
+                })));
+            }
+            c.add(blank());
+        }
+        para(c, "To save one: open the Repeater map, put the area on the screen, then MENU > Save this area. For a trip, use SAVE on the trip's map.", DIM);
+        c.add(blank());
+        c.add(button("Open the repeater map", HOT, () -> openMap(false)));
+        if (System.currentTimeMillis() - seenAt > 15_000) {
+            seenBytes = tiles().store.cacheBytes() + terrainStore().cacheBytes();
+            seenAt = System.currentTimeMillis();
+        }
+        final long seen = seenBytes;
+        c.add(button("Clear viewed places (" + mb(seen) + ")", seen > 0 ? SEC0 : DIM, () -> confirm(
+                "Clear the map and terrain kept from places you've looked at? Saved areas stay.", () -> {
+                    tiles().store.clearCache();
+                    terrainStore().clearCache();
+                    seenAt = 0;
+                    tiles().reset();
+                    render(false);
+                })));
+        c.add(blank());
+        credit(c, DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private void showArea(MapAreas.Area a) {
+        double[] b = a.box;
+        if (b == null) {
+            b = new double[]{90, 180, -90, -180};
+            for (double[] p : a.route) {
+                b[0] = Math.min(b[0], p[0]);
+                b[1] = Math.min(b[1], p[1]);
+                b[2] = Math.max(b[2], p[0]);
+                b[3] = Math.max(b[3], p[1]);
+            }
+        }
+        holdMap();
+        mapView.fit(b);
+        go("map");
+    }
+
+    // ================================================================ the trip on a map
+
+    private TripPlanner.Plan tripShown;
+
+    private void openTripMap() {
+        if (trip == null) return;
+        mapSel = null;
+        tripShown = null;
+        go("tripmap");
+    }
+
+    /** The plan changed by hand: keep the list, the map and the saved trip in step. */
+    private void tripChanged() {
+        pinsFor = "";
+        saveTrip();
+        render(false);
+    }
+
+    private void buildTripMap(List<TermView.Row> top, List<TermView.Row> bot) {
+        TripPlanner.Plan p = trip;
+        if (p == null) {
+            top.add(new TermView.Row().add(" Plan a trip first", ALERT).noPress());
+            return;
+        }
+        if (!mapShown.equals("tripmap")) {
+            saveMapPlace();
+            mapShown = "tripmap";
+            pinsFor = "";
+        }
+        Map<Repeater, TripPlanner.Pick> of = new java.util.IdentityHashMap<>();
+        List<Pins.Pin> dim = new ArrayList<>(), num = new ArrayList<>();
+        List<TripPlanner.Pick> use = p.using();
+        Set<String> m = marks();
+        for (List<TripPlanner.Pick> l : Arrays.asList(p.picks, p.near)) {
+            for (TripPlanner.Pick k : l) {
+                Pins.Pin q = new Pins.Pin(k.r);
+                q.pick = k;
+                q.inRadio = k.inRadio;
+                q.marked = m.contains(k.r.key());
+                q.number = use.indexOf(k) + 1;
+                q.dim = q.number == 0;
+                (q.dim ? dim : num).add(q);
+                of.put(k.r, k);
+                for (Repeater r : k.alsoReps) {
+                    Pins.Pin o = new Pins.Pin(r);
+                    o.pick = k;
+                    o.dim = true;
+                    dim.add(o);
+                    of.put(r, k);
+                }
+            }
+        }
+        mapView.setPins(dim, num);
+        mapView.setTrip(p);
+        if (tripShown != p) {
+            tripShown = p;
+            mapView.fitTrip();
+        }
+        top.add(new TermView.Row().add(" ", SEC0).add(" TRIP MAP ", HOT, true, true)
+                .add(" " + fit(p.from + " → " + p.to, COLS - 13), SUB, false).noPress());
+        tabs(top, new Tab("LIST", SEC0, false, () -> {
+            if ("trip".equals(stack.peek())) onBackPressed();
+            else go("trip");
+        }), new Tab("SAVE", SEC0, false, () -> startSave(true)), new Tab("PUSH " + p.keptCount() + " NEW", p.keptCount() > 0 ? HOT : DIM, false, () -> markTrip(true)));
+
+        final TripPlanner.Pick k = mapSel == null ? null : of.get(mapSel);
+        if (k == null) {
+            double none = 0;
+            for (double[] b : TripPlanner.bare(p)) none += b[1] - b[0];
+            bot.add(new TermView.Row().add(" " + use.size() + " repeaters", HOT).add("  ·  " + p.inRadioCount() + " in the radio", SUB, false).noPress());
+            bot.add(new TermView.Row().add(" " + (none < 0.5 ? "Something in reach the whole way"
+                    : "╍╍ no repeater: " + miText(none) + " of " + miText(p.total)), none < 0.5 ? STN : ALERT, false).noPress());
+            bot.add(new TermView.Row().add(" Tap a pin to add it or leave it out.", DIM, false).noPress());
+            return;
+        }
+        final Repeater r = mapSel;
+        pinRows(bot, r);
+        int n = use.indexOf(k) + 1;
+        boolean also = r != k.r;
+        Tab act;
+        if (k.inRadio) act = new Tab("IN RADIO", DIM, false, () -> showMessage("Already in channel " + k.channel, DIM));
+        else if (also) act = new Tab("ON CH OF " + (n > 0 ? "#" + n : fit(k.r.call, 8)), DIM, false, () -> showMessage("Same frequencies and tone as " + k.r.call
+                + (n > 0 ? ", number " + n + ": one channel covers both" : ""), SUB));
+        else if (n > 0) act = new Tab("LEAVE OUT", SEC0, false, () -> {
+            TripPlanner.leaveOut(trip, k);
+            tripChanged();
+            showMessage("Left out " + r.call, DIM);
+        });
+        else act = new Tab("ADD TO TRIP", HOT, false, () -> addToTrip(k));
+        tabs(bot, act, new Tab("DETAILS", HOT, false, () -> openDetail(r)), new Tab("SIGHT", HOT, false, () -> openSight(r)));
+    }
+
+    private void addToTrip(TripPlanner.Pick k) {
+        TripPlanner.add(trip, k);
+        tripChanged();
+        int free = freeSlots();
+        if (free >= 0 && trip.keptCount() > free) showMessage("Added, but that's " + trip.keptCount() + " new and only " + free + " empty channels", ALERT);
+        else showMessage("Added " + k.r.call + " as " + k.name, HOT);
+    }
+
+    private File tripFile() {
+        return new File(getFilesDir(), "trip.txt");
+    }
+
+    private void saveTrip() {
+        final TripPlanner.Plan p = trip;
+        if (p == null) return;
+        try {
+            TileCache.writeFile(tripFile(), TripPlanner.write(p).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            onLog("trip save: " + e.getMessage());
+        }
+    }
+
+    private String tripName(Repeater r) {
+        String n = names.getString(r.key(), "");
+        return Repeater.validName(n) ? n.trim() : null;
+    }
+
+    /** The last trip, from before the app closed. Runs once the repeater list is in. */
+    private void loadTrip() {
+        if (trip != null || !tripFile().exists()) return;
+        try {
+            List<Repeater> pool = new ArrayList<>(Repeaters.ham);
+            synchronized (Repeaters.mine) {
+                for (Repeater r : Repeaters.mine) if (r.hasLoc()) pool.add(r);
+            }
+            TripPlanner.Plan p = TripPlanner.read(new String(TileCache.readFile(tripFile()), java.nio.charset.StandardCharsets.UTF_8), pool, this::tripName);
+            if (trip == null) trip = p;
+        } catch (Exception e) {
+            onLog("saved trip: " + e.getMessage());
+        }
     }
 
     /** A tap on the radar picture: selects the nearest blip, if there's one close to the finger. */
@@ -3258,7 +4365,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     + (rt.straight ? "  ·  straight lines" : ""), SUB));
             if (!rt.straight && !rt.via.isEmpty()) c.add(text("via " + String.join(", ", rt.via), SUB));
             if (!rt.straight) c.add(text("Route: OSRM · map data © OpenStreetMap contributors", DIM));
-            c.add(text(p.inRadioCount() + " already in the radio  ·  " + p.newCount() + " new"
+            c.add(text(p.inRadioCount() + " already in the radio  ·  " + p.keptCount() + " new"
                     + (p.newCount() >= p.cap ? " (limit)" : ""), p.newCount() > 0 ? STN : SUB));
             for (Map.Entry<String, Integer> e : p.skipped.entrySet()) c.add(text("skipped " + e.getValue() + " " + e.getKey(), DIM));
             int shown = 0;
@@ -3271,7 +4378,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (p.picks.isEmpty()) {
                 para(c, "No repeaters found along this route on " + bandsText() + ". Try a longer reach or other bands.", DIM);
             } else {
-                para(c, "In driving order. Tap a new one to leave it out.", DIM);
+                c.add(button("Show it on the map", HOT, this::openTripMap));
+                para(c, "In driving order. Tap a new one to leave it out or put it back, [i] for details.", DIM);
                 for (TripPlanner.Pick pk : p.picks) addTripRows(c, pk);
                 c.add(blank());
                 int k = p.keptCount();
@@ -3293,14 +4401,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 .add(pad(pk.name, 11), tok, on).add(fit(r.freq() + " " + r.offset(), W - 19), on ? SEC0 : DIM, false);
         String where = (pk.inRadio ? "IN RADIO CH " + pk.channel + " · " : "") + r.call + " " + r.place()
                 + " · " + miText(pk.dmin) + " off" + (pk.also.isEmpty() ? "" : " +" + pk.also.size());
-        TermView.Row b = new TermView.Row().add("        ", SUB).add(fit(where, W - 8), on ? SUB : DIM, false);
+        TermView.Row b = new TermView.Row().add("        ", SUB).add(pad(where, W - 12), on ? SUB : DIM, false).add(" [i]", SEC0);
         TermView.Tap t = col -> {
+            if (col >= COLS - 8) {
+                openDetail(r);
+                return;
+            }
             if (pk.inRadio) {
                 showMessage(r.call + " is already in channel " + pk.channel, DIM);
                 return;
             }
-            pk.keep = !pk.keep;
-            render(false);
+            if (pk.keep) TripPlanner.leaveOut(trip, pk);
+            else TripPlanner.add(trip, pk);
+            tripChanged();
         };
         a.tap = t;
         b.tap = t;
@@ -3404,10 +4517,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 synchronized (Repeaters.mine) {
                     for (Repeater r : Repeaters.mine) if (r.hasLoc() && fitFor(r) != FIT_NO) pool.add(r);
                 }
-                p = TripPlanner.plan(rt, pool, radio, bs, reach, Math.max(0, max), 2, 10, r -> {
-                    String n = names.getString(r.key(), "");
-                    return Repeater.validName(n) ? n.trim() : null;
-                });
+                p = TripPlanner.plan(rt, pool, radio, bs, reach, Math.max(0, max), 2, 10, this::tripName);
+                p.stops = stops;
                 p.from = from.isEmpty() ? hereLabel : from;
                 p.to = to;
                 p.via = via;
@@ -3421,7 +4532,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             final String fail = err;
             runOnUiThread(() -> {
                 tripBusy = false;
-                if (done != null) trip = done;
+                if (done != null) {
+                    trip = done;
+                    saveTrip();
+                }
                 if (fail != null) showMessage("Trip: " + fail, ALERT);
                 else showMessage(done.newCount() + " new repeaters along " + miText(done.total), STN);
                 render(false);
@@ -3846,12 +4960,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 } catch (Exception e) {
                     onLog("gmrs list: " + e);
                 }
+                Repeaters.applySpots(spots.getAll());
+                loadTrip();
                 onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
                         + Repeaters.gmrs.size() + " GMRS (" + Repeaters.gmrsSkipped + " skipped)");
             } catch (Exception e) {
                 onLog("list load error: " + e);
             } finally {
                 listsLoading = false;
+                listVersion++;
                 refresh();
             }
         });
@@ -4377,10 +5494,45 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- ROADS ONLINE follows the real roads (OpenStreetMap / OSRM) and finds towns anywhere. It needs internet while planning only.",
                         "- ROADS STRAIGHT works offline: straight lines between your stops, and towns from the repeater list.",
+                        "- MAP: Show it on the map draws the route with A (start), + (stop) and B (end). Your repeaters are numbered in driving order; others near the road are dim.",
+                        "- Tap a pin on that map to add it to the trip or leave it out. The list and the map always match.",
+                        "- A dashed stretch in the alert color has no repeater in your plan reaching it.",
+                        "- SAVE on the trip's map keeps the map and terrain along the route for use with no signal. The trip itself is kept when the app closes.",
                         "- Read the radio first, so it knows what's already in the group and doesn't add those twice.",
                         "- Gaps list stretches with nothing listed, and stretches the plan couldn't cover within the limit.",
                         "",
                         "! Coverage is a guess from straight-line distance, not terrain. Mountains block more than this knows.",
+                };
+            case "maps":
+                return new String[]{
+                        "# MAPS & LINE OF SIGHT",
+                        "FIND > Repeater map shows every repeater that passes your band and FM only filters. The search radius doesn't matter here.",
+                        "",
+                        "- MOVE: drag, pinch, double-tap, or use + and -. The third button goes back to your location.",
+                        "- HAM, GMRS, BOTH pick what to show. A number is a group: tap it to spread it out, or to get a list if they share one spot.",
+                        "- PINS: the color is the band. A ring means marked. A white square means it's in the radio. Square corners mean a channel in the radio has the same frequencies and tone, but another name.",
+                        "- A hollow pin is only placed at its town's center. All myGMRS repeaters are.",
+                        "- Tap a pin for its details, to mark it, or to check line of sight.",
+                        "",
+                        "# LINE OF SIGHT",
+                        "Shows whether the ground blocks the path between you and a repeater.",
+                        "- CLEAR: nothing in the way. BORDERLINE: it clears the ground, but only just. BLOCKED: a hill is in the way.",
+                        "- YOU is your search location, the phone's GPS, or a place you type. YOURS is your antenna's height: about 5 ft for a handheld.",
+                        "- THEIRS is the repeater's antenna. Few listings give it, so it's usually a guess of 50 ft. Change it for one repeater or for all.",
+                        "- SPOT: if a location is rough, set the exact spot. Without it the answer can be badly wrong.",
+                        "- It allows for the earth's curve, and for the room a signal needs at that frequency.",
+                        "! It's an estimate from the bare ground. Trees and buildings aren't counted, and the height data has errors.",
+                        "",
+                        "# WITH NO INTERNET",
+                        "Pins, trips and distances always work. For the map and the ground heights, save them first:",
+                        "1. Put the area on the screen, then MENU > Save this area. For a trip, use SAVE on its map.",
+                        "2. ROADS has main roads and towns and stays small. STREETS has every road. TERRAIN is for line of sight.",
+                        "3. Check the size and download. Keep the app open while it runs.",
+                        "- A big area takes several downloads: the free map server allows 3,000 tiles and 50 MB in each, and you start each one.",
+                        "- CONFIG > Offline maps shows what's saved, how much space it uses, and deletes it.",
+                        "- Places you've looked at also stay on the phone for a while.",
+                        "",
+                        "Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. " + MapSource.TERRAIN_CREDIT + ".",
                 };
             case "about":
                 return new String[]{
@@ -4389,6 +5541,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- Bluetooth protocol documented by Kyle Husmann's benlink and Ylian Saint-Hilaire's HTCommander (both Apache-2.0).",
                         "- Ham repeater data from HearHam.com, which offers its list free for apps. GMRS repeater data from myGMRS.com, used with permission. Fix listings at the source.",
+                        "- Maps: OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors (ODbL). Place names and routes: Nominatim and OSRM.",
+                        "- " + MapSource.TERRAIN_CREDIT + ". Served as AWS Terrain Tiles.",
+                        "- Thanks to Ethan at Eastman Labs: his Ham Companion showed that the terrain data has false spikes and sea floor in it.",
                         "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
                         "",
                         "! Use at your own risk. Keep a backup: the app makes one every time it reads the radio.",
@@ -4399,9 +5554,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "1. CONNECT: RADIO > Connect radio. Close the BTECH app first. The app reads every channel in the radio's current group and saves a backup.",
                         "2. LOCATION: FIND > Search > Location. Phone GPS, a grid square, lat/lon, or a town from the list.",
                         "3. SEARCH: FIND > Search. Pick HAM or GMRS, the bands and a radius, then GO. Nearest first, with distance and direction.",
-                        "- RADAR: FIND > Radar / map shows the repeaters around you by distance and direction, coloured by band. "
-                                + "Tap a blip to see it and mark it; CLOSER and FARTHER change the range. With internet the "
-                                + "OpenStreetMap map is drawn underneath; places you've looked at stay saved for use offline.",
+                        "- MAP: FIND > Repeater map. See the Maps help page.",
+                        "- RADAR: FIND > Radar shows the repeaters around you by distance and direction, colored by band. "
+                                + "Tap a blip to see it and mark it; CLOSER and FARTHER change the range.",
+                        "- DETAILS: tap [i] on any repeater in a list for everything about it, line of sight, and setting its exact spot.",
                         "4. MARK: tap repeaters to mark them [x]. Marks are kept until you unmark them.",
                         "5. NAME: on the Marked or Push screen, tap a repeater's name to rename it (up to 10 characters). Blank uses the callsign.",
                         "6. PUSH: Push marked to radio. Pick the first channel; they fill in order, nearest first.",
@@ -4655,7 +5811,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (all) findRadio();
             else showMessage("Bluetooth permission is needed to talk to the radio", ALERT);
         } else if (requestCode == REQ_LOC) {
-            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) useGps();
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                if (gpsThen != null) gps(gpsThen);
+                else useGps();
+            }
             else showMessage("Location not allowed. Enter a grid square instead.", ALERT);
         }
         render(false);

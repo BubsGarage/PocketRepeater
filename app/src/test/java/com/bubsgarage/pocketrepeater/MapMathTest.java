@@ -42,4 +42,40 @@ public class MapMathTest {
         assertFalse(MapMath.validY(8, 3));
         assertFalse(MapMath.validY(-1, 3));
     }
+
+    @Test
+    public void thereAndBack() {
+        double[] w = MapMath.world(33.143, -117.166, 11.3);
+        double[] ll = MapMath.latLon(w[0], w[1], 11.3);
+        assertEquals(33.143, ll[0], 1e-9);
+        assertEquals(-117.166, ll[1], 1e-9);
+        assertArrayEquals(new int[]{14, 2861, 6604}, MapMath.tileOf(MapMath.tileId(14, 2861, 6604)));
+    }
+
+    @Test
+    public void tilesForAnAreaAndARoute() {
+        java.util.Set<Long> s = new java.util.LinkedHashSet<>();
+        assertTrue(MapMath.addBox(s, 0, 32, -118, 34, -116, 100));
+        assertEquals(1, s.size());
+        s.clear();
+        // one degree is 4096 / 360 = 11.4 tiles wide at zoom 12
+        assertTrue(MapMath.addBox(s, 12, 33, -118, 33.001, -117, 100));
+        assertTrue("" + s.size(), s.size() == 12 || s.size() == 13);
+        assertFalse("stops at the limit", MapMath.addBox(s, 14, 32, -118, 34, -116, 500));
+        assertTrue(s.size() <= 501);
+        s.clear();
+        java.util.List<double[]> route = new java.util.ArrayList<>();
+        for (int i = 0; i <= 50; i++) route.add(new double[]{33 + i * 0.02, -117});
+        assertTrue(MapMath.addRoute(s, 12, route, 5, 5000));
+        double[] on = MapMath.world(33.5, -117, 12), off = MapMath.world(33.5, -116.5, 12);
+        assertTrue(s.contains(MapMath.tileId(12, (int) (on[0] / 256), (int) (on[1] / 256))));
+        assertFalse(s.contains(MapMath.tileId(12, (int) (off[0] / 256), (int) (off[1] / 256))));
+    }
+
+    @Test
+    public void halfwayAlongAPath() {
+        double[] m = Geo.between(33, -117, 34, -116, 0.5);
+        assertEquals(Geo.km(33, -117, m[0], m[1]), Geo.km(m[0], m[1], 34, -116), 1e-6);
+        assertEquals(Geo.km(33, -117, 34, -116), 2 * Geo.km(33, -117, m[0], m[1]), 1e-6);
+    }
 }

@@ -1,3 +1,23 @@
+## PocketRepeater 1.7.0
+
+- Repeater map (FIND 2): a full-screen map you can drag, pinch and zoom, with ham and GMRS repeaters as pins colored by band
+  - HAM, GMRS or BOTH, with your band and FM only filters. The search radius doesn't limit it
+  - Crowded pins group into a number; tap it to spread them out, or for a list when they share one spot
+  - Marked repeaters get a ring. Ones in the radio get a square, and square corners mean the radio has a channel with the same
+    frequencies and tone under another name. GMRS has its own color now
+  - Tap a pin to mark it, see its details or check line of sight. The radar is still there (FIND 3)
+- Line of sight: does the ground block the path between you and a repeater? CLEAR, BORDERLINE or BLOCKED, then a side view of the
+  terrain with the signal path. Uses your search location, GPS or a place you type, your antenna height, the earth's curve and the
+  frequency. An estimate: it doesn't count trees or buildings
+- Details page: tap [i] on any repeater in a list. Shows how exact its location is, and lets you set the exact spot (GMRS
+  repeaters are only placed at their town's center) and its antenna height
+- Trip map: the route with your repeaters numbered in driving order and others near the road dimmed. Tap one to add it or leave it
+  out; the list follows. Stretches nothing in your plan reaches are dashed
+- Leaving a repeater out of a trip now updates the gaps, and the trip is kept when the app closes
+- Offline maps (CONFIG 8): save the map and terrain for an area or along a trip, see the space they use, delete them
+- The map now comes from OpenFreeMap, drawn in your theme's colors, instead of OpenStreetMap's own tile server, which doesn't allow
+  saving areas. Thanks to Ethan at Eastman Labs, whose Ham Companion pointed out errors in the terrain data to watch for
+
 ## PocketRepeater 1.6.0
 
 - Radar / map (FIND 2, and "View on the radar / map" on the search results): the repeaters around your location by distance

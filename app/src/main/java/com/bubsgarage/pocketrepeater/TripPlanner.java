@@ -112,6 +112,7 @@ final class TripPlanner {
         double at, dmin;                // mile along the route closest to it; how far off the road it is there
         boolean keep = true;
         final List<String> also = new ArrayList<>();       // other repeaters on the same frequencies and tone
+        final List<Repeater> alsoReps = new ArrayList<>(); // the same ones, for the map
         final Map<Integer, Double> cover = new HashMap<>(); // sample index -> miles to the repeater
 
         Pick(Repeater r, String band, double reach) {
@@ -142,6 +143,22 @@ final class TripPlanner {
         double total;
         int cap;
         String from = "", to = "", via = "";
+        // for the map, and for changing the plan by hand
+        final List<Pick> near = new ArrayList<>();          // in reach of the route but not in the plan
+        List<double[]> stops = new ArrayList<>();           // start, any stop on the way, destination: {lat, lon}
+        List<double[]> samples = new ArrayList<>();
+        Set<String> bands = new HashSet<>();
+        double reach;
+        int target, nameLen;
+        final Set<String> taken = new HashSet<>();
+        Function<Repeater, String> custom;
+
+        /** Repeaters you'd have on this trip, in driving order: what's in the radio plus the ones kept. */
+        List<Pick> using() {
+            List<Pick> out = new ArrayList<>();
+            for (Pick p : picks) if (p.inRadio || p.keep) out.add(p);
+            return out;
+        }
 
         int newCount() {
             int n = 0;
@@ -173,10 +190,244 @@ final class TripPlanner {
     static Plan plan(Route route, List<Repeater> reps, List<Channel> radio, Set<String> bands, double reach, int maxNew,
                      int target, int nameLen, Function<Repeater, String> custom) {
         Plan p = new Plan();
+        List<Pick> cands = candidates(p, route, reps, radio, bands, reach);
+        p.target = target;
+        p.nameLen = nameLen;
+        p.custom = custom;
+        int ns = p.samples.size();
+
+        Map<String, int[]> cnt = new HashMap<>();
+        for (String b : bands) cnt.put(b, new int[ns]);
+        for (Pick c : cands) {
+            if (!c.inRadio) continue;
+            int[] ct = cnt.get(c.band);
+            for (int k : c.cover.keySet()) ct[k]++;
+        }
+
+        // greedy: keep adding the repeater that covers the most still-thin road, nearer the road counting more
+        p.cap = maxNew;
+        List<Pick> chosen = new ArrayList<>();
+        List<Pick> pool = new ArrayList<>();
+        for (Pick c : cands) if (!c.inRadio) pool.add(c);
+        while (!pool.isEmpty() && chosen.size() < maxNew) {
+            Pick best = null;
+            double bg = 0;
+            for (Pick c : pool) {
+                int[] ct = cnt.get(c.band);
+                double g = 0;
+                for (Map.Entry<Integer, Double> e : c.cover.entrySet()) {
+                    int k = e.getKey();
+                    if (ct[k] < target) g += (ct[k] == 0 ? 2.0 : 1.0) * (1.0 - 0.5 * e.getValue() / c.reach);
+                }
+                if (g > bg + 1e-9 || (best != null && Math.abs(g - bg) <= 1e-9 && g > 0 && c.dmin < best.dmin)) {
+                    best = c;
+                    bg = g;
+                }
+            }
+            if (best == null || bg < 0.5) break;
+            chosen.add(best);
+            pool.remove(best);
+            int[] ct = cnt.get(best.band);
+            for (int k : best.cover.keySet()) ct[k]++;
+        }
+
+        for (Pick c : cands) if (c.inRadio) p.picks.add(c);
+        p.picks.addAll(chosen);
+        p.near.addAll(pool);
+        sort(p.picks);
+
+        Set<String> taken = p.taken;
+        for (Channel ch : radio) if (!ch.isEmpty()) taken.add(ch.name().trim().toUpperCase(Locale.US));
+        for (Pick c : p.picks) {
+            if (c.inRadio) continue;
+            name(p, c);
+        }
+        recount(p);
+        for (Pick c : p.picks) {
+            while (c.also.size() > 4) c.also.remove(c.also.size() - 1);
+        }
+        return p;
+    }
+
+    private static void sort(List<Pick> l) {
+        Collections.sort(l, (a, b) -> a.at != b.at ? Double.compare(a.at, b.at) : Long.compare(a.r.outHz, b.r.outHz));
+    }
+
+    private static void name(Plan p, Pick c) {
+        String mine = p.custom == null ? null : p.custom.apply(c.r);
+        if (mine != null && !mine.trim().isEmpty()) {
+            c.name = mine.trim();
+            p.taken.add(c.name.toUpperCase(Locale.US));
+        } else {
+            c.name = shortName(c.r, c.band, p.taken, p.nameLen);
+        }
+    }
+
+    // ---------------------------------------------------------------- changing the plan by hand
+
+    /** Works out the gaps again from what's in the plan now. Call it after keeping, leaving out or adding a repeater. */
+    static void recount(Plan p) {
+        List<double[]> samples = p.samples;
+        int ns = samples.size();
+        p.gaps.clear();
+        // stretches of road with nothing listed, or with nothing in the plan
+        for (String b : p.bands) {
+            if (bandScale(b) == 0) continue;
+            Set<Integer> any = new HashSet<>();
+            int[] ct = new int[ns];
+            for (List<Pick> l : java.util.Arrays.asList(p.picks, p.near)) {
+                for (Pick c : l) if (c.band.equals(b)) any.addAll(c.cover.keySet());
+            }
+            for (Pick c : p.using()) if (c.band.equals(b)) for (int k : c.cover.keySet()) ct[k]++;
+            for (int kind = 0; kind < 2; kind++) {
+                int run = -1;
+                for (int k = 0; k <= ns; k++) {
+                    boolean hit = k < ns && (kind == 0 ? !any.contains(k) : ct[k] == 0 && any.contains(k));
+                    if (hit && run < 0) run = k;
+                    if (!hit && run >= 0) {
+                        p.gaps.add(new Gap(b, kind == 0, samples.get(run)[0], samples.get(k - 1)[0]));
+                        run = -1;
+                    }
+                }
+            }
+        }
+        Collections.sort(p.gaps, (x, y) -> Double.compare(x.a, y.a));
+    }
+
+    /** Puts a repeater near the route into the plan. */
+    static void add(Plan p, Pick c) {
+        if (p.near.remove(c)) {
+            if (c.name.isEmpty()) name(p, c);
+            p.picks.add(c);
+            sort(p.picks);
+        }
+        c.keep = true;
+        recount(p);
+    }
+
+    /** Leaves a repeater out. It stays in the list, so it can go back in. */
+    static void leaveOut(Plan p, Pick c) {
+        c.keep = false;
+        recount(p);
+    }
+
+    /** Stretches {from mile, to mile} where nothing in the plan reaches the road on any band. */
+    static List<double[]> bare(Plan p) {
+        Set<Integer> on = new HashSet<>();
+        for (Pick c : p.using()) on.addAll(c.cover.keySet());
+        List<double[]> out = new ArrayList<>();
+        int ns = p.samples.size(), run = -1;
+        for (int k = 0; k <= ns; k++) {
+            boolean hit = k < ns && !on.contains(k);
+            if (hit && run < 0) run = k;
+            if (!hit && run >= 0) {
+                // each point stands for the road halfway to its neighbours
+                out.add(new double[]{Math.max(0, p.samples.get(run)[0] - STEP_MI / 2),
+                        Math.min(p.total, p.samples.get(k - 1)[0] + STEP_MI / 2)});
+                run = -1;
+            }
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- keeping the trip
+
+    /** The trip as text, so it's still there after the app closes, with no internet. */
+    static String write(Plan p) throws java.io.IOException {
+        java.util.Properties o = new java.util.Properties();
+        o.setProperty("from", p.from);
+        o.setProperty("to", p.to);
+        o.setProperty("via", p.via);
+        o.setProperty("miles", "" + p.route.miles);
+        o.setProperty("minutes", "" + p.route.minutes);
+        o.setProperty("straight", "" + p.route.straight);
+        o.setProperty("roads", String.join("\n", p.route.via));
+        o.setProperty("coords", points(p.route.coords));
+        o.setProperty("stops", points(p.stops));
+        o.setProperty("bands", String.join(",", p.bands));
+        o.setProperty("reach", "" + p.reach);
+        o.setProperty("cap", "" + p.cap);
+        o.setProperty("target", "" + p.target);
+        o.setProperty("nameLen", "" + p.nameLen);
+        StringBuilder sb = new StringBuilder();
+        for (Pick c : p.picks) {
+            sb.append(c.r.key()).append('\t').append(c.keep).append('\t').append(c.inRadio).append('\t').append(c.channel)
+                    .append('\t').append(c.name).append('\n');
+        }
+        o.setProperty("picks", sb.toString());
+        java.io.StringWriter w = new java.io.StringWriter();
+        o.store(w, null);
+        return w.toString();
+    }
+
+    /** Rebuilds a saved trip from the repeater list. Repeaters no longer listed drop out. */
+    static Plan read(String text, List<Repeater> reps, Function<Repeater, String> custom) throws Exception {
+        java.util.Properties o = new java.util.Properties();
+        o.load(new java.io.StringReader(text));
+        List<String> roads = new ArrayList<>();
+        for (String v : o.getProperty("roads", "").split("\n")) if (!v.isEmpty()) roads.add(v);
+        List<double[]> coords = points(o.getProperty("coords", ""));
+        if (coords.size() < 2) throw new Exception("no route");
+        Route rt = new Route(coords, Double.parseDouble(o.getProperty("miles")), Double.parseDouble(o.getProperty("minutes")),
+                Boolean.parseBoolean(o.getProperty("straight")), roads);
+        Plan p = new Plan();
+        Set<String> bands = new HashSet<>(java.util.Arrays.asList(o.getProperty("bands", "").split(",")));
+        List<Pick> cands = candidates(p, rt, reps, new ArrayList<>(), bands, Double.parseDouble(o.getProperty("reach")));
+        p.from = o.getProperty("from", "");
+        p.to = o.getProperty("to", "");
+        p.via = o.getProperty("via", "");
+        p.stops = points(o.getProperty("stops", ""));
+        p.cap = Integer.parseInt(o.getProperty("cap", "20"));
+        p.target = Integer.parseInt(o.getProperty("target", "2"));
+        p.nameLen = Integer.parseInt(o.getProperty("nameLen", "10"));
+        p.custom = custom;
+        Map<String, String[]> was = new HashMap<>();
+        for (String l : o.getProperty("picks", "").split("\n")) {
+            String[] f = l.split("\t", -1);
+            if (f.length == 5) was.put(f[0], f);
+        }
+        for (Pick c : cands) {
+            String[] f = was.get(c.r.key());
+            if (f == null) {
+                p.near.add(c);
+                continue;
+            }
+            c.keep = Boolean.parseBoolean(f[1]);
+            c.inRadio = Boolean.parseBoolean(f[2]);
+            c.channel = Integer.parseInt(f[3]);
+            c.name = f[4];
+            p.taken.add(c.name.toUpperCase(Locale.US));
+            p.picks.add(c);
+        }
+        sort(p.picks);
+        recount(p);
+        return p;
+    }
+
+    private static String points(List<double[]> l) {
+        StringBuilder sb = new StringBuilder();
+        for (double[] q : l) sb.append(String.format(Locale.US, "%.5f,%.5f;", q[0], q[1]));
+        return sb.toString();
+    }
+
+    private static List<double[]> points(String t) {
+        List<double[]> out = new ArrayList<>();
+        for (String q : t.split(";")) {
+            int c = q.indexOf(',');
+            if (c > 0) out.add(new double[]{Double.parseDouble(q.substring(0, c)), Double.parseDouble(q.substring(c + 1))});
+        }
+        return out;
+    }
+
+    /** Everything on the wanted bands in reach of the route, one entry per channel (frequencies + tone). */
+    private static List<Pick> candidates(Plan p, Route route, List<Repeater> reps, List<Channel> radio, Set<String> bands, double reach) {
         p.route = route;
         List<double[]> samples = samples(route.coords, STEP_MI);
         int ns = samples.size();
         p.total = samples.get(ns - 1)[0];
+        p.samples = samples;
+        p.bands = bands;
+        p.reach = reach;
 
         double maxReach = reach;            // 2 m reaches the furthest
         double minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
@@ -241,90 +492,16 @@ final class TripPlanner {
             }
             if (c.dmin < m.dmin) {
                 m.also.add(m.r.call);
+                m.alsoReps.add(m.r);
                 m.r = c.r;
                 m.dmin = c.dmin;
                 m.at = c.at;
             } else {
                 m.also.add(c.r.call);
+                m.alsoReps.add(c.r);
             }
         }
-        cands = new ArrayList<>(merged.values());
-
-        Map<String, int[]> cnt = new HashMap<>();
-        for (String b : bands) cnt.put(b, new int[ns]);
-        for (Pick c : cands) {
-            if (!c.inRadio) continue;
-            int[] ct = cnt.get(c.band);
-            for (int k : c.cover.keySet()) ct[k]++;
-        }
-
-        // greedy: keep adding the repeater that covers the most still-thin road, nearer the road counting more
-        p.cap = maxNew;
-        List<Pick> chosen = new ArrayList<>();
-        List<Pick> pool = new ArrayList<>();
-        for (Pick c : cands) if (!c.inRadio) pool.add(c);
-        while (!pool.isEmpty() && chosen.size() < maxNew) {
-            Pick best = null;
-            double bg = 0;
-            for (Pick c : pool) {
-                int[] ct = cnt.get(c.band);
-                double g = 0;
-                for (Map.Entry<Integer, Double> e : c.cover.entrySet()) {
-                    int k = e.getKey();
-                    if (ct[k] < target) g += (ct[k] == 0 ? 2.0 : 1.0) * (1.0 - 0.5 * e.getValue() / c.reach);
-                }
-                if (g > bg + 1e-9 || (best != null && Math.abs(g - bg) <= 1e-9 && g > 0 && c.dmin < best.dmin)) {
-                    best = c;
-                    bg = g;
-                }
-            }
-            if (best == null || bg < 0.5) break;
-            chosen.add(best);
-            pool.remove(best);
-            int[] ct = cnt.get(best.band);
-            for (int k : best.cover.keySet()) ct[k]++;
-        }
-
-        for (Pick c : cands) if (c.inRadio) p.picks.add(c);
-        p.picks.addAll(chosen);
-        Collections.sort(p.picks, (a, b) -> a.at != b.at ? Double.compare(a.at, b.at) : Long.compare(a.r.outHz, b.r.outHz));
-
-        Set<String> taken = new HashSet<>();
-        for (Channel ch : radio) if (!ch.isEmpty()) taken.add(ch.name().trim().toUpperCase(Locale.US));
-        for (Pick c : p.picks) {
-            if (c.inRadio) continue;
-            String mine = custom == null ? null : custom.apply(c.r);
-            if (mine != null && !mine.trim().isEmpty()) {
-                c.name = mine.trim();
-                taken.add(c.name.toUpperCase(Locale.US));
-            } else {
-                c.name = shortName(c.r, c.band, taken, nameLen);
-            }
-        }
-
-        // stretches of road with nothing listed, or with nothing in the plan
-        for (String b : bands) {
-            if (bandScale(b) == 0) continue;
-            Set<Integer> any = new HashSet<>();
-            for (Pick c : cands) if (c.band.equals(b)) any.addAll(c.cover.keySet());
-            int[] ct = cnt.get(b);
-            for (int kind = 0; kind < 2; kind++) {
-                int run = -1;
-                for (int k = 0; k <= ns; k++) {
-                    boolean hit = k < ns && (kind == 0 ? !any.contains(k) : ct[k] == 0 && any.contains(k));
-                    if (hit && run < 0) run = k;
-                    if (!hit && run >= 0) {
-                        p.gaps.add(new Gap(b, kind == 0, samples.get(run)[0], samples.get(k - 1)[0]));
-                        run = -1;
-                    }
-                }
-            }
-        }
-        Collections.sort(p.gaps, (x, y) -> Double.compare(x.a, y.a));
-        for (Pick c : p.picks) {
-            while (c.also.size() > 4) c.also.remove(c.also.size() - 1);
-        }
-        return p;
+        return new ArrayList<>(merged.values());
     }
 
     private static void count(Map<String, Integer> m, String k) {

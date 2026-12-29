@@ -3,11 +3,8 @@ package com.bubsgarage.pocketrepeater;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 
 import java.util.List;
@@ -16,7 +13,7 @@ import java.util.Set;
 
 /**
  * Draws the radar: you at the centre, range rings, compass marks and a blip for each repeater, coloured by band.
- * With a tile cache it draws the OpenStreetMap map underneath, darkened and tinted to the theme.
+ * With map tiles it draws the map underneath, in the theme's colours.
  */
 final class RadarDraw {
     private RadarDraw() {
@@ -33,14 +30,33 @@ final class RadarDraw {
         switch (r.band()) {
             case "2M": return t.color(HrlTheme.HOT);
             case "70CM": return t.color(HrlTheme.STN);
-            case "GMRS": return t.color(HrlTheme.STN);
+            case "GMRS": return gmrsColor(t);
             case "1.25M": return t.color(HrlTheme.SUB);
             default: return t.color(HrlTheme.SEC1);
         }
     }
 
+    /** GMRS gets a colour of its own: whichever of a few stands out most from this theme's other pins. */
+    static int gmrsColor(HrlTheme t) {
+        int[] used = {t.color(HrlTheme.HOT), t.color(HrlTheme.STN), t.color(HrlTheme.SUB), t.color(HrlTheme.SEC1), t.color(HrlTheme.ALERT)};
+        int best = 0;
+        double bd = -1;
+        for (int c : new int[]{0xFF5FFF5F, 0xFFFF8700, 0xFFAF87FF, 0xFF5FAFFF, 0xFFFF5FD7}) {
+            double d = 1e9;
+            for (int u : used) {
+                d = Math.min(d, Math.pow(Color.red(c) - Color.red(u), 2) + Math.pow(Color.green(c) - Color.green(u), 2)
+                        + Math.pow(Color.blue(c) - Color.blue(u), 2));
+            }
+            if (d > bd) {
+                bd = d;
+                best = c;
+            }
+        }
+        return best;
+    }
+
     static Result draw(Bitmap bmp, HrlTheme t, Typeface font, double lat, double lon, double rangeKm, boolean km,
-                       List<Repeater> reps, Set<String> marks, String selected, TileCache tiles) {
+                       List<Repeater> reps, Set<String> marks, String selected, MapTiles tiles, float density) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.BLACK);
@@ -60,34 +76,12 @@ final class RadarDraw {
 
         // ---- the map underneath
         if (tiles != null) {
-            int tz = MapMath.tileZoom(zoom);
-            double scale = Math.pow(2, zoom - tz);
-            double[] tc = MapMath.world(lat, lon, tz);
-            double left = tc[0] - cx / scale, top = tc[1] - cy / scale;
-            double right = tc[0] + (w - cx) / scale, bottom = tc[1] + (h - cy) / scale;
-            Paint tp = new Paint(Paint.FILTER_BITMAP_FLAG);
-            tp.setColorFilter(tint(t.color(HrlTheme.SEC0)));
             c.save();
             c.clipPath(circle);
-            RectF dst = new RectF();
-            for (int ty = (int) Math.floor(top / 256); ty <= (int) Math.floor(bottom / 256); ty++) {
-                for (int tx = (int) Math.floor(left / 256); tx <= (int) Math.floor(right / 256); tx++) {
-                    float sx = (float) (cx + (tx * 256 - tc[0]) * scale), sy = (float) (cy + (ty * 256 - tc[1]) * scale);
-                    float size = (float) (256 * scale);
-                    // only tiles that touch the circle are fetched
-                    float nx = Math.max(sx, Math.min(cx, sx + size)), ny = Math.max(sy, Math.min(cy, sy + size));
-                    if ((nx - cx) * (nx - cx) + (ny - cy) * (ny - cy) > radius * radius) continue;
-                    Bitmap tb = tiles.get(tz, tx, ty, true);
-                    if (tb == null) {
-                        res.tilesMissing++;
-                        continue;
-                    }
-                    res.tilesShown++;
-                    dst.set(sx, sy, sx + size + 0.5f, sy + size + 0.5f);
-                    c.drawBitmap(tb, null, dst, tp);
-                }
-            }
+            MapPaint.Count n = MapPaint.draw(c, tiles, t, font, ctr[0], ctr[1], zoom, w, h, density, true, new java.util.ArrayList<>());
             c.restore();
+            res.tilesShown = n.shown;
+            res.tilesMissing = n.missing + n.coarse;
         }
 
         // ---- rings, cross and compass
@@ -184,21 +178,6 @@ final class RadarDraw {
         ring.setColor(t.color(HrlTheme.HOT));
         c.drawCircle(cx, cy, s * 1.6f, ring);
         return res;
-    }
-
-    /**
-     * Turns a map tile into a dark map in the theme's colour. The tile is inverted (light land goes near black,
-     * labels, water and main roads come up bright) with some gain so side streets still show against the land.
-     */
-    static ColorMatrixColorFilter tint(int rgb) {
-        float gain = 2.2f, k = 0.6f;
-        float r = k * gain * Color.red(rgb) / 255f, g = k * gain * Color.green(rgb) / 255f, b = k * gain * Color.blue(rgb) / 255f;
-        float[] m = {
-                -0.30f * r, -0.59f * r, -0.11f * r, 0, 255 * r,
-                -0.30f * g, -0.59f * g, -0.11f * g, 0, 255 * g,
-                -0.30f * b, -0.59f * b, -0.11f * b, 0, 255 * b,
-                0, 0, 0, 1, 0};
-        return new ColorMatrixColorFilter(new ColorMatrix(m));
     }
 
     private static String fmt(double v) {

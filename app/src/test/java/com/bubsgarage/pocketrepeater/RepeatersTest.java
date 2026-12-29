@@ -273,7 +273,7 @@ public class RepeatersTest {
     @Test
     public void builtInMyGmrsList() throws Exception {
         Repeaters.clearGmrs();
-        try (java.io.InputStream in = new java.io.FileInputStream("app/src/main/assets/gmrs/mygmrs.csv")) {
+        try (java.io.InputStream in = new java.io.FileInputStream(asset("gmrs/mygmrs.csv"))) {
             Repeaters.addGmrsCsv(in, "myGMRS");
         }
         assertTrue(Repeaters.gmrs.size() > 3900);
@@ -299,6 +299,58 @@ public class RepeatersTest {
             assertEquals(16220, r.rxTone);
         }
         assertTrue(woodson);
+        Repeaters.clearGmrs();
+    }
+
+    /** Gradle runs tests inside app/, other tools from the project folder. */
+    private static java.io.File asset(String name) {
+        java.io.File f = new java.io.File("src/main/assets/" + name);
+        return f.exists() ? f : new java.io.File("app/src/main/assets/" + name);
+    }
+
+    @Test
+    public void antennaHeightFromTheText() {
+        assertEquals(925 * 0.3048, Repeaters.aglMetres("442.025 +5 DMR CC1 925\u2019 AGL"), 0.01);
+        assertEquals(165 * 0.3048, Repeaters.aglMetres("on island 165 Feet above ground"), 0.01);
+        assertEquals(1250 * 0.3048, Repeaters.aglMetres("Eugene. 1,250 ft AGL"), 0.01);
+        assertEquals(30, Repeaters.aglMetres("mast 30 m AGL"), 0.01);
+        assertTrue(Double.isNaN(Repeaters.aglMetres("approx 350' MSL")));       // above the sea, not the ground
+        assertTrue(Double.isNaN(Repeaters.aglMetres("Elevation: 377m.")));
+        assertTrue(Double.isNaN(Repeaters.aglMetres(null)));
+        assertTrue(Double.isNaN(Repeaters.aglMetres("9000 ft AGL")));
+    }
+
+    @Test
+    public void howExactALocationIsAndMovingIt() throws Exception {
+        Repeaters.clearGmrs();
+        try (java.io.InputStream in = new java.io.FileInputStream(asset("gmrs/mygmrs.csv"))) {
+            Repeaters.addGmrsCsv(in, "myGMRS");
+        }
+        for (Repeater r : Repeaters.gmrs) assertEquals(Repeater.ROUGH, r.where);
+        StringBuilder j = new StringBuilder("[");
+        for (int i = 0; i < 5; i++) {
+            j.append("{\"callsign\":\"W6S").append(i).append("\",\"frequency\":14").append(5 + i % 2).append("270000,\"latitude\":33.7354,\"longitude\":-118.1091},");
+        }
+        j.append("{\"callsign\":\"W6OK\",\"frequency\":146730000,\"latitude\":33.32118,\"longitude\":-116.87963},");
+        j.append("{\"callsign\":\"W6RND\",\"frequency\":146940000,\"latitude\":33.3,\"longitude\":-116.8}]");
+        Repeaters.loadHam(new java.io.ByteArrayInputStream(j.toString().getBytes("UTF-8")), "test");
+        java.util.Map<String, Integer> where = new java.util.HashMap<>();
+        Repeater ok = null;
+        for (Repeater r : Repeaters.ham) {
+            where.put(r.call, r.where);
+            if (r.call.equals("W6OK")) ok = r;
+        }
+        assertEquals(Repeater.CHECK, (int) where.get("W6S0"));      // five on one exact point
+        assertEquals(Repeater.CHECK, (int) where.get("W6RND"));     // rounded
+        assertEquals(Repeater.GOOD, (int) where.get("W6OK"));
+        String key = ok.spotKey();
+        Repeaters.applySpots(java.util.Collections.singletonMap(key, "33.400000, -116.900000"));
+        assertTrue(ok.spot);
+        assertEquals(33.4, ok.lat, 1e-9);
+        assertEquals("the key stays put when the repeater moves", key, ok.spotKey());
+        Repeaters.applySpots(new java.util.HashMap<>());
+        assertFalse(ok.spot);
+        assertEquals(33.32118, ok.lat, 1e-9);
         Repeaters.clearGmrs();
     }
 }

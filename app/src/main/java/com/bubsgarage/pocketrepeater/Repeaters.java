@@ -146,6 +146,8 @@ final class Repeaters {
         if (r.outHz == 0) return null;
         r.lat = num(get(f, K_LAT));
         r.lon = num(get(f, K_LON));
+        r.listLat = r.lat;
+        r.listLon = r.lon;
         if (Double.isNaN(r.lat) || Double.isNaN(r.lon) || (r.lat == 0 && r.lon == 0)) return null;
 
         long in = freqHz(get(f, K_IN));
@@ -170,9 +172,52 @@ final class Repeaters {
         r.mode = get(f, K_MODE);
         r.access = get(f, K_ACCESS);
         r.fm = isFm(r.mode);
+        r.agl = aglMetres(f.get("description"));
+        r.where = isGmrs ? Repeater.ROUGH : rounded(get(f, K_LAT)) && rounded(get(f, K_LON)) ? Repeater.CHECK : Repeater.GOOD;
         String st = get(f, K_STATUS).toLowerCase(Locale.US);
         if (st.equals("0") || st.equals("false") || st.startsWith("off") || st.startsWith("down") || st.startsWith("inactive")) return null;
         return r;
+    }
+
+    private static final Pattern AGL = Pattern.compile("(\\d[\\d,]*)\\s*(ft|feet|foot|'|\u2019|m|meters|metres)?\\.?\\s*(?:agl\\b|above ground)", Pattern.CASE_INSENSITIVE);
+
+    /** "925' AGL", "165 Feet above ground": antenna height in metres, or NaN. Feet unless it says metres. */
+    static double aglMetres(String text) {
+        if (text == null) return Double.NaN;
+        Matcher m = AGL.matcher(text);
+        if (!m.find()) return Double.NaN;
+        double v = Double.parseDouble(m.group(1).replace(",", ""));
+        String u = m.group(2) == null ? "" : m.group(2).toLowerCase(Locale.US);
+        if (!u.startsWith("m")) v *= 0.3048;
+        return v >= 1 && v <= 650 ? v : Double.NaN;
+    }
+
+    /** Two decimals or fewer: half a mile off or more. */
+    private static boolean rounded(String s) {
+        int i = s.indexOf('.');
+        return i < 0 || s.length() - i - 1 <= 2;
+    }
+
+    /** Five or more listings on one exact point: a shared site, or a placeholder. Worth checking either way. */
+    private static void checkShared(List<Repeater> l) {
+        Map<String, Integer> n = new HashMap<>();
+        for (Repeater r : l) n.merge(r.listLat + "," + r.listLon, 1, Integer::sum);
+        for (Repeater r : l) if (r.where == Repeater.GOOD && n.get(r.listLat + "," + r.listLon) >= 5) r.where = Repeater.CHECK;
+    }
+
+    /** Moves repeaters to the exact spots the user set: spotKey -> "lat,lon". */
+    static void applySpots(Map<String, ?> spots) {
+        for (List<Repeater> l : java.util.Arrays.asList(ham, gmrs)) {
+            synchronized (l) {
+                for (Repeater r : l) {
+                    Object v = spots.isEmpty() ? null : spots.get(r.spotKey());
+                    double[] ll = v == null ? null : Geo.parseLatLon(String.valueOf(v));
+                    r.spot = ll != null;
+                    r.lat = ll != null ? ll[0] : r.listLat;
+                    r.lon = ll != null ? ll[1] : r.listLon;
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- loading
@@ -188,6 +233,7 @@ final class Repeaters {
             if (r == null) skipped++;
             else out.add(r);
         }
+        checkShared(out);
         synchronized (ham) {
             ham.clear();
             ham.addAll(out);
@@ -240,6 +286,40 @@ final class Repeaters {
     // ---------------------------------------------------------------- search
 
     static final String[] HAM_BANDS = {"2M", "1.25M", "70CM"};
+
+    /** Every repeater with a location that passes the filters, wherever it is: for the map. */
+    static List<Repeater> filtered(boolean wantHam, boolean wantGmrs, Set<String> bands, boolean fmOnly) {
+        List<Repeater> out = new ArrayList<>();
+        for (List<Repeater> l : java.util.Arrays.asList(ham, gmrs, mine)) {
+            synchronized (l) {
+                for (Repeater r : l) {
+                    if (!r.hasLoc() || (fmOnly && !r.fm)) continue;
+                    String b = r.band();
+                    if (b.equals("GMRS") ? wantGmrs : wantHam && bands.contains(b)) out.add(r);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The town of the listing nearest a point, within 25 km: a name to suggest for a saved map. */
+    static String nearestTown(double lat, double lon) {
+        String best = "";
+        double bd = 25;
+        for (List<Repeater> l : java.util.Arrays.asList(gmrs, ham)) {
+            synchronized (l) {
+                for (Repeater r : l) {
+                    if (!r.hasLoc() || r.city.trim().isEmpty() || Math.abs(r.lat - lat) > 0.3) continue;
+                    double d = Geo.km(lat, lon, r.lat, r.lon);
+                    if (d < bd) {
+                        bd = d;
+                        best = r.city.trim();
+                    }
+                }
+            }
+        }
+        return best.length() > 28 ? best.substring(0, 28) : best;
+    }
 
     /**
      * Repeaters within radiusKm of (lat, lon), nearest first.

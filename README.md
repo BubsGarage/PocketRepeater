@@ -21,13 +21,16 @@
 
 - **Finds repeaters offline.** HearHam's list of 21,000+ ham repeaters and myGMRS's 4,000 GMRS repeaters are built in.
   - Search near your phone's GPS, a grid square, lat/lon, or a town
-  - 2M, 1.25M and 70CM, or **GMRS** (California, Oregon, Idaho), with a radius and an FM-only switch
+  - 2M, 1.25M and 70CM, or **GMRS** (nationwide), with a radius and an FM-only switch
   - Nearest first, with distance, direction, offset and tone
 - **Mark, name and push.** Tap repeaters to mark them, give them names up to 10 characters, look at the channel group, and pick where they go. PocketRepeater writes them over Bluetooth.
   - It reads and backs up the radio first, then reads back every channel it writes to check it
   - Repeaters are unmarked once they're in the radio
-- **Radar / map.** See the repeaters around you by distance and direction, coloured by band, and tap one to mark it. Works offline; with internet the OpenStreetMap map is drawn underneath, and areas you've viewed stay saved for offline use.
-- **Trip planner.** Give it where you're starting and where you're going. It picks the repeaters you'll most likely reach along the drive, covering each stretch twice where it can and skipping what's already in the radio. Then it pushes them in driving order. It follows real roads when online and straight lines offline.
+- **Repeater map.** A full-screen map you can drag and zoom, with ham and GMRS repeaters as pins colored by band. Crowded pins group together, and marked repeaters and ones already in the radio stand out. Tap a pin for details, to mark it, or to check line of sight.
+- **Line of sight.** Shows whether the ground blocks the path between you and a repeater: a plain answer, then a side view of the terrain. It allows for your antenna height, the earth's curve and the frequency. It's an estimate and doesn't count trees or buildings.
+- **Offline maps.** Save the map and terrain for an area or along a trip, see how much space they use, and delete them. Pins and routes show even with no map at all.
+- **Radar.** The repeaters around you by distance and direction, on the same map or on plain black.
+- **Trip planner.** Give it where you're starting and where you're going. It picks the repeaters you'll most likely reach along the drive, covering each stretch twice where it can and skipping what's already in the radio. Then it pushes them in driving order. It follows real roads when online and straight lines offline. See the trip on the map with your repeaters numbered in driving order, add or leave out others with a tap, and spot stretches with no coverage.
 - **Channel groups.** Switch the radio between its groups and name them.
 - **Rearrange.** Move channels with on-screen arrows; rename, swap, clear, or drop one of your own repeaters into an empty slot. Only changed channels are written.
 - **My repeaters.** Add repeaters that aren't in the list.
@@ -67,12 +70,13 @@ Download `PocketRepeater-<version>.apk` from the [latest release](https://github
 ./tools/update-repeaters.sh   # downloads HearHam's ham list into the app
 ./tools/import-mygmrs.py gmrs_repeaters.csv   # rebuilds the built-in GMRS list from a myGMRS export
 ./gradlew assembleDebug
+./gradlew testDebugUnitTest   # the tests run on the computer, no phone needed
 ```
 
 Screenshots: `./tools/screenshots.sh` (phone on USB). Releasing: `./tools/release.sh`, see [RELEASING.md](RELEASING.md).
 
 ## Credits
 
-PocketRepeater is MIT licensed. The Bluetooth protocol was documented by [benlink](https://github.com/khusmann/benlink) and [HTCommander](https://github.com/Ylianst/HTCommander) (both Apache-2.0); ham repeater data comes from [HearHam.com](https://hearham.com) and GMRS repeater data from [myGMRS.com](https://mygmrs.com), used with permission (the myGMRS data is not covered by the MIT license). Details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+PocketRepeater is MIT licensed. The Bluetooth protocol was documented by [benlink](https://github.com/khusmann/benlink) and [HTCommander](https://github.com/Ylianst/HTCommander) (both Apache-2.0); ham repeater data comes from [HearHam.com](https://hearham.com) and GMRS repeater data from [myGMRS.com](https://mygmrs.com), used with permission (the myGMRS data is not covered by the MIT license). Maps are from [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://openmaptiles.org), data from [OpenStreetMap](https://www.openstreetmap.org/copyright). Terrain data is courtesy of the U.S. Geological Survey (3DEP, SRTM, GMTED2010) and NOAA (ETOPO1). Details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Not affiliated with BTECH, Benshi, Vero or Radioddity. Use at your own risk; keep a backup. You're responsible for transmitting only where your license allows.

@@ -128,4 +128,70 @@ public class TripPlannerTest {
             assertTrue(e.getMessage().contains("Impossible route"));
         }
     }
+
+    private static TripPlanner.Plan threeTowns() {
+        TripPlanner.Route rt = TripPlanner.straight(Arrays.asList(new double[]{33.0, -117}, new double[]{34.0, -117}));     // 69 miles north
+        List<Repeater> reps = Arrays.asList(rep("W6A", "South", 146.7, -0.6, 33.05, -117), rep("W6B", "Middle", 146.8, -0.6, 33.5, -117),
+                rep("W6C", "North", 146.9, -0.6, 33.95, -117), rep("W6D", "Beside", 147.0, 0.6, 33.5, -117.02));
+        TripPlanner.Plan p = TripPlanner.plan(rt, reps, new ArrayList<>(), new HashSet<>(Arrays.asList("2M")), 15, 3, 1, 10, null);
+        p.from = "Start";
+        p.to = "End";
+        p.stops = Arrays.asList(new double[]{33.0, -117}, new double[]{34.0, -117});
+        return p;
+    }
+
+    @Test
+    public void gapsFollowWhatYouKeep() {
+        TripPlanner.Plan p = threeTowns();
+        assertEquals(3, p.picks.size());
+        assertEquals(1, p.near.size());
+        double before = bareMiles(p);
+        TripPlanner.Pick mid = p.picks.get(1);
+        assertEquals(34.5, mid.at, 2.0);
+        TripPlanner.leaveOut(p, mid);
+        assertEquals(2, p.using().size());
+        List<double[]> bare = TripPlanner.bare(p);
+        assertEquals("one long gap in the middle", 1, bare.size());
+        // the ends reach 15 miles past mile 3.5 and before mile 65.6
+        assertEquals(18.5, bare.get(0)[0], 2.0);
+        assertEquals(50.6, bare.get(0)[1], 2.0);
+        assertFalse(p.gaps.isEmpty());
+        assertFalse("something is listed there, it just isn't in the plan", p.gaps.get(0).none);
+        // the one next door fills it again, in its place in the driving order, with a name of its own
+        TripPlanner.Pick d = p.near.get(0);
+        TripPlanner.add(p, d);
+        assertTrue(p.near.isEmpty());
+        assertEquals(1, p.using().indexOf(d));
+        assertFalse(d.name.isEmpty());
+        assertEquals(before, bareMiles(p), 4.1);
+        TripPlanner.add(p, mid);
+        assertEquals(4, p.using().size());
+    }
+
+    private static double bareMiles(TripPlanner.Plan p) {
+        double n = 0;
+        for (double[] b : TripPlanner.bare(p)) n += b[1] - b[0];
+        return n;
+    }
+
+    @Test
+    public void savedTripComesBack() throws Exception {
+        TripPlanner.Plan p = threeTowns();
+        TripPlanner.leaveOut(p, p.picks.get(0));
+        p.picks.get(2).inRadio = true;
+        p.picks.get(2).channel = 7;
+        TripPlanner.recount(p);
+        List<Repeater> pool = new ArrayList<>();
+        for (List<TripPlanner.Pick> l : Arrays.asList(p.near, p.picks)) for (TripPlanner.Pick k : l) pool.add(k.r);
+        TripPlanner.Plan q = TripPlanner.read(TripPlanner.write(p), pool, null);
+        assertEquals("Start", q.from);
+        assertEquals(p.total, q.total, 0.01);
+        assertEquals(2, q.stops.size());
+        assertEquals(3, q.picks.size());
+        assertEquals(1, q.near.size());
+        assertFalse(q.picks.get(0).keep);
+        assertEquals(7, q.picks.get(2).channel);
+        assertEquals(p.picks.get(1).name, q.picks.get(1).name);
+        assertEquals(bareMiles(p), bareMiles(q), 0.01);
+    }
 }

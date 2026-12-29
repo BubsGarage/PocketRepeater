@@ -24,6 +24,18 @@ final class Geo {
         return (Math.toDegrees(Math.atan2(y, x)) + 360) % 360;
     }
 
+    /** The point a fraction t of the way along the straight (great-circle) path. */
+    static double[] between(double lat1, double lon1, double lat2, double lon2, double t) {
+        double d = km(lat1, lon1, lat2, lon2) / 6371.0088;
+        if (d < 1e-9) return new double[]{lat1, lon1};
+        double a = Math.sin((1 - t) * d) / Math.sin(d), b = Math.sin(t * d) / Math.sin(d);
+        double p1 = Math.toRadians(lat1), p2 = Math.toRadians(lat2), l1 = Math.toRadians(lon1), l2 = Math.toRadians(lon2);
+        double x = a * Math.cos(p1) * Math.cos(l1) + b * Math.cos(p2) * Math.cos(l2);
+        double y = a * Math.cos(p1) * Math.sin(l1) + b * Math.cos(p2) * Math.sin(l2);
+        double z = a * Math.sin(p1) + b * Math.sin(p2);
+        return new double[]{Math.toDegrees(Math.atan2(z, Math.hypot(x, y))), Math.toDegrees(Math.atan2(y, x))};
+    }
+
     static String compass(double deg) {
         return POINTS[(int) Math.round(deg / 45.0) % 8];
     }

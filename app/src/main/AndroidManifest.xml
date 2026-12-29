@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-    <!-- Only for "Download fresh lists" from HearHam. Everything else works offline. -->
+    <!-- For maps, terrain, trip routes, fresh repeater lists and updates. Everything else works offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- lets the Update page install a new version it downloaded (Android asks you once) -->
