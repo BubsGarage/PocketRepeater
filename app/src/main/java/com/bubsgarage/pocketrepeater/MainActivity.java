@@ -278,12 +278,33 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return in.consumeSystemWindowInsets();
         });
 
-        if (!booted) {
+        if (savedInstanceState == null && wantsMap(getIntent())) {
+            booted = true;                       // straight there, no boot screen
+            render(true);
+            handler.post(this::showMap);
+        } else if (!booted) {
             booted = true;
             startBoot();
         } else {
             render(true);
         }
+    }
+
+    /** PocketCommander's REPEATERS button. Not when Android reopens an old one from the recent apps. */
+    private static boolean wantsMap(Intent i) {
+        return i != null && "map".equals(i.getStringExtra("open"))
+                && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+    }
+
+    private void showMap() {
+        if (booting) finishBoot();
+        if (!screen.equals("map")) openMap(false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (wantsMap(i)) showMap();
     }
 
     @Override
