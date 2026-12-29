@@ -12,7 +12,6 @@ PocketRepeater's code is its own (MIT). It builds on what these projects documen
 - **OpenFreeMap** (https://openfreemap.org): the map. OpenFreeMap © OpenMapTiles (https://openmaptiles.org), data from OpenStreetMap (https://www.openstreetmap.org/copyright, ODbL). The credit is drawn on the map. PocketRepeater draws the vector tiles itself. Saving areas follows OpenFreeMap's terms (https://openfreemap.org/tos/): each download is started by the user, is at most 3,000 tiles and 50 MB, uses at most 4 connections, and names the app in its user agent.
 - **Terrain Tiles** on AWS (https://registry.opendata.aws/terrain-tiles/), by Mapzen / Tilezen Joerd: ground heights for line of sight. United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey; ETOPO1 from NOAA. Other countries' data has its own credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - **Published radio math**: ITU-R P.530 (4/3 earth, path clearance) and P.526 (knife-edge loss).
-- **Ham Companion** by Eastman Labs (https://github.com/eastman-ui/Ham-Companion-Eastman-Labs, MIT): looking at how it checks line of sight showed that the terrain tiles contain false spikes and sea floor depths. PocketRepeater handles both its own way; no Ham Companion code is included.
 - **Go Bag Command** (Bub's Garage): the trip planner's method (route sampling, coverage, fewest-repeater choice, place-code names).
 - **DejaVu Sans Mono** font (https://dejavu-fonts.github.io), Bitstream Vera / DejaVu license.
 

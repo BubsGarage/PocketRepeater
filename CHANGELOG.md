@@ -1,3 +1,7 @@
+## PocketRepeater 1.7.1
+
+- Updated the credits. Nothing else changed since 1.7.0, which added the repeater map, trip map, line of sight and offline maps
+
 ## PocketRepeater 1.7.0
 
 - Repeater map (FIND 2): a full-screen map you can drag, pinch and zoom, with ham and GMRS repeaters as pins colored by band
@@ -16,7 +20,7 @@
 - Leaving a repeater out of a trip now updates the gaps, and the trip is kept when the app closes
 - Offline maps (CONFIG 8): save the map and terrain for an area or along a trip, see the space they use, delete them
 - The map now comes from OpenFreeMap, drawn in your theme's colors, instead of OpenStreetMap's own tile server, which doesn't allow
-  saving areas. Thanks to Ethan at Eastman Labs, whose Ham Companion pointed out errors in the terrain data to watch for
+  saving areas
 
 ## PocketRepeater 1.6.0
 

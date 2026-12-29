@@ -5543,7 +5543,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Ham repeater data from HearHam.com, which offers its list free for apps. GMRS repeater data from myGMRS.com, used with permission. Fix listings at the source.",
                         "- Maps: OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors (ODbL). Place names and routes: Nominatim and OSRM.",
                         "- " + MapSource.TERRAIN_CREDIT + ". Served as AWS Terrain Tiles.",
-                        "- Thanks to Ethan at Eastman Labs: his Ham Companion showed that the terrain data has false spikes and sea floor in it.",
                         "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
                         "",
                         "! Use at your own risk. Keep a backup: the app makes one every time it reads the radio.",
