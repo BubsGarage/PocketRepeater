@@ -299,6 +299,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void showMap() {
         if (booting) finishBoot();
         if (!screen.equals("map")) openMap(false);
+        findMe(true);
     }
 
     @Override
@@ -363,6 +364,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
+        findMe(false);
         if (prefs.getBoolean(KEY_UPD_AUTO, true)
                 && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
         if (installPending && dlState == DL_READY) {
@@ -2873,6 +2875,33 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private java.util.function.Consumer<Location> gpsThen;
+    private boolean gpsQuiet, quietNext;               // looking on its own: no messages
+    private long centerUntil;                          // move the map to the fix if it comes by then
+
+    /**
+     * Finds the phone. A search location typed in by hand is left alone.
+     * center: also move the map there, unless the fix takes so long that you've moved on.
+     */
+    private void findMe(boolean center) {
+        boolean follow = !hasLoc() || locLabel().startsWith("GPS ");
+        if (!center) {
+            boolean ok = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (!follow || !ok || gpsListener != null) return;
+            quietNext = true;
+        } else {
+            centerUntil = System.currentTimeMillis() + 15_000;
+        }
+        gps(l -> {
+            double la = l.getLatitude(), lo = l.getLongitude();
+            if (follow && (!hasLoc() || Geo.km(locLat(), locLon(), la, lo) > .2)) {
+                prefs.edit().putString(KEY_LOC_LAT, String.valueOf(la)).putString(KEY_LOC_LON, String.valueOf(lo))
+                        .putString(KEY_LOC_LABEL, "GPS " + Geo.grid(la, lo)).apply();
+            }
+            if (System.currentTimeMillis() < centerUntil && screen.equals("map") && spotFor == null) mapView.center(la, lo, radiusKm());
+            centerUntil = 0;
+            refresh();
+        });
+    }
 
     private void useGps() {
         gps(l -> setLoc(l.getLatitude(), l.getLongitude(), "GPS " + Geo.grid(l.getLatitude(), l.getLongitude())));
@@ -2881,6 +2910,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     /** One GPS fix, handed to whoever asked. */
     private void gps(java.util.function.Consumer<Location> then) {
         gpsThen = then;
+        gpsQuiet = quietNext;
+        quietNext = false;
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION) && !granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
             return;
@@ -2905,7 +2936,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String provider = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
                 : lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
         if (provider == null) {
-            showMessage("Location is off. Turn it on, or enter a grid square.", ALERT);
+            if (!gpsQuiet) showMessage("Location is off. Turn it on, or enter a grid square.", ALERT);
             return;
         }
         stopGps();
@@ -2928,13 +2959,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             public void onProviderDisabled(String p) {
             }
         };
-        lm.requestLocationUpdates(provider, 0, 0, gpsListener, Looper.getMainLooper());
-        showMessage("Getting a GPS fix...", HOT);
+        // GPS and the phone network both: indoors or in a car, GPS alone can take minutes
+        for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            try {
+                if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 0, 0, gpsListener, Looper.getMainLooper());
+            } catch (Exception e) {
+                onLog("location from " + p + ": " + e);
+            }
+        }
+        if (!gpsQuiet) showMessage("Getting a GPS fix...", HOT);
         final LocationListener mine = gpsListener;
         handler.postDelayed(() -> {
             if (gpsListener == mine) {
                 stopGps();
-                showMessage("No GPS fix after 45 s. Try outside, or enter a grid square.", ALERT);
+                if (!gpsQuiet) showMessage("No GPS fix after 45 s. Try outside, or enter a grid square.", ALERT);
             }
         }, 45_000);
     }
@@ -3565,8 +3603,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 "Map underneath: " + (map ? "ON" : "OFF"), "FM only: " + (fm ? "ON" : "OFF"), "Search location"}, -1, "CLOSE", w -> {
             switch (w) {
                 case 0:
-                    if (hasLoc()) mapView.center(locLat(), locLon(), radiusKm());
-                    else go("loc");
+                    findMe(true);
                     break;
                 case 1: go("radar"); break;
                 case 2: startSave(false); break;

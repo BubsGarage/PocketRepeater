@@ -1,5 +1,6 @@
 ## PocketRepeater 1.8.0
 
+- Your location updates by itself when the app opens, unless you typed one in. "Go to my location" on the map gets a fresh fix
 - PocketCommander's REPEATERS button opens straight on the repeater map
 - Works with PocketCommander, the HRL widget app: it shows when PocketRepeater has the radio, and can free it up
 - Ready-made channels (RADIO > Channels > Add ready-made channels): NOAA weather, ham calling, MURS and marine VHF join FRS and GMRS
