@@ -140,7 +140,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private static final int MAX_RESULTS = 200;
     private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI|5R ?MINI|5G ?MINI|5RMINI|MINI-?5|UV-?5R|BAOFENG).*");
 
-    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4;
+    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4, REQ_CHIRP = 5;
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
     private static final int ST_OK = 0, ST_FAIL = 1, ST_INFO = 2;
@@ -289,6 +289,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         stopScan();
         stopGps();
         if (areaCancel != null) areaCancel.set(true);
+        clearCover();
         if (tiles != null) tiles.close();
         if (terrainStore != null) terrainStore.close();
         link.close();
@@ -389,11 +390,15 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "group": buildGroup(rows, imgs); break;
             case "detail": buildDetail(rows, imgs); break;
             case "sight": buildSight(rows, imgs); break;
+            case "cover": buildCover(rows, imgs); break;
             case "save": buildSave(rows, imgs); break;
             case "areas": buildAreas(rows, imgs); break;
             case "radio": buildRadio(rows, imgs); break;
             case "chans": buildChannels(rows, imgs); break;
             case "groups": buildGroups(rows, imgs); break;
+            case "sets": buildSets(rows, imgs); break;
+            case "setpick": buildSetPick(rows, imgs); break;
+            case "chirp": buildChirp(rows, imgs); break;
             case "mine": buildMine(rows, imgs); break;
             case "editrep": buildRepeaterForm(rows, imgs); break;
             case "restore": buildRestore(rows, imgs); break;
@@ -1014,12 +1019,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         link.close();
         devInfo = null;
         htStatus = null;
+        groupCache = Collections.emptyMap();
         refresh();
         showMessage("Disconnected", DIM);
     }
 
     @Override
     public void onDisconnected() {
+        groupCache = Collections.emptyMap();
         showMessage("Radio disconnected", ALERT);
         refresh();
     }
@@ -1202,6 +1209,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (!editing) {
                 c.add(button("Rearrange / edit channels", HOT, this::startEdit));
                 if (hasGroups()) c.add(button("Channel groups", SEC0, () -> go("groups")));
+                c.add(button("Add ready-made channels", SEC0, () -> go("sets")));
+                c.add(button("Import a CHIRP CSV", SEC0, this::pickChirp));
                 c.add(button("Read radio again", SEC0, this::readRadio));
             } else {
                 int n = changedCount();
@@ -1242,7 +1251,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     showMessage("Tap channels to tick them", HOT);
                 }));
                 c.add(button("Set power for all", SEC0, this::powerForAll));
-                c.add(button("Add FRS/GMRS channels", SEC0, this::addStandardChannels));
+                c.add(button("Add ready-made channels", SEC0, () -> go("sets")));
+                c.add(button("Import a CHIRP CSV", SEC0, this::pickChirp));
                 c.add(button("Discard changes", SEC0, () -> {
                     if (changedCount() == 0) {
                         endEdit();
@@ -1337,15 +1347,25 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void startEdit() {
+        if (!openDraft()) return;
+        lastMoved = -1;
+        picked = null;
+        render(true);
+        showMessage("Editing. Tap ▲ ▼ to move channels.", HOT);
+    }
+
+    /** Starts a working copy of the group if there isn't one yet. False (and says why) if it can't. */
+    private boolean openDraft() {
+        if (draft != null) return true;
         List<Channel> list = channelsById();
         if (list.isEmpty()) {
             showMessage("Read the radio first", ALERT);
-            return;
+            return false;
         }
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).id != i) {
                 showMessage("Channel " + (i + 1) + " wasn't read. Read the radio again first.", ALERT);
-                return;
+                return false;
             }
         }
         List<Channel> d = new ArrayList<>();
@@ -1356,10 +1376,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         draft = d;
         draftBase = base;
-        lastMoved = -1;
-        picked = null;
-        render(true);
-        showMessage("Editing. Tap ▲ ▼ to move channels.", HOT);
+        return true;
     }
 
     private void endEdit() {
@@ -1485,44 +1502,6 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         menuDialog("PUT IN CH " + (i + 1), "Pick one of your repeaters.", items, -1, "CANCEL", w -> {
             if (w == list.size()) openForm(null, i);
             else placeRepeater(i, list.get(w));
-        });
-    }
-
-    /** Fills the first empty slots of the draft with the standard FRS/GMRS channels. */
-    private void addStandardChannels() {
-        if (draft == null) return;
-        Proto.DevInfo d = devInfo;
-        if (d != null && d.gmrs) {
-            showMessage("This radio already has the FRS/GMRS channels built in", DIM);
-            return;
-        }
-        String[] opts = {"Channels 1-22 (FRS/GMRS simplex)", "Repeater channels 15R-22R (+5 MHz)", "Both (30 channels)"};
-        menuDialog("ADD FRS/GMRS CHANNELS", "They go in the first empty channels, in order. 8-14 go in narrow at low power "
-                + "(half a watt is the limit there). Repeater channels have no tone: add it with Edit.", opts, -1, "CANCEL", k -> {
-            List<StandardChannels.Ch> add = new ArrayList<>();
-            if (k != 1) add.addAll(StandardChannels.simplex());
-            if (k != 0) add.addAll(StandardChannels.repeaters());
-            List<Integer> free = new ArrayList<>();
-            for (int i = 0; i < draft.size(); i++) {
-                Channel ch = draft.get(i);
-                if (ch.isEmpty() && !ch.fixedFreq) free.add(i);
-            }
-            if (free.size() < add.size()) {
-                showMessage("Needs " + add.size() + " empty channels; this group has " + free.size()
-                        + ". Clear some or pick a smaller set.", ALERT);
-                return;
-            }
-            for (int j = 0; j < add.size(); j++) {
-                StandardChannels.Ch s = add.get(j);
-                int i = free.get(j);
-                Channel ch = draft.get(i);
-                ch.programPlain(s.name, s.rxHz, s.txHz, s.wide, s.power);
-                ch.id = i;
-            }
-            lastMoved = free.get(0);
-            render(false);
-            showMessage(add.size() + " channels go in CH " + (free.get(0) + 1) + "-" + (free.get(add.size() - 1) + 1)
-                    + " when you write", HOT);
         });
     }
 
@@ -1960,6 +1939,539 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     // ---------------------------------------------------------------- channel groups
 
+    // ================================================================ ready-made channels and CHIRP import
+
+    private StandardChannels.Group setOpen;              // the set being picked from
+    private final Set<String> setOff = new HashSet<>();  // names unticked in it
+    private volatile Map<Integer, List<Channel>> groupCache = Collections.emptyMap();   // the radio's groups, once they've all been read
+    private List<ChirpCsv.Row> chirp;                    // the CHIRP file being looked at
+    private String chirpFile = "", chirpSeen = "";
+
+    /** The group as it will be: the edits so far, or what's in the radio. */
+    private List<Channel> groupNow() {
+        return draft != null ? draft : channelsById();
+    }
+
+    private List<Integer> emptySlots() {
+        List<Integer> free = new ArrayList<>();
+        for (Channel ch : groupNow()) if (ch.isEmpty() && !ch.fixedFreq) free.add(ch.id);
+        return free;
+    }
+
+    /** "CH 5" or "G3 CH 5" if the radio already has this channel, else "". */
+    private String whereIn(long rx, long tx, boolean rxOnly, int txSub, int rxSub) {
+        for (Channel ch : groupNow()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return "CH " + (ch.id + 1);
+        int cur = curGroup();
+        for (Map.Entry<Integer, List<Channel>> e : groupCache.entrySet()) {
+            if (e.getKey() == cur) continue;
+            for (Channel ch : e.getValue()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return "G" + (e.getKey() + 1) + " CH " + (ch.id + 1);
+        }
+        return "";
+    }
+
+    private boolean mediumPower() {
+        Proto.DevInfo d = devInfo;
+        return d == null || d.supportMediumPower;
+    }
+
+    /** Back through the pages to this one. */
+    private void backTo(String s) {
+        while (!stack.isEmpty() && !screen.equals(s)) screen = stack.pop();
+        if (!screen.equals(s)) go(s);
+        else render(true);
+    }
+
+    /** The group to fill, how much room it has, and the check of the other groups. False if the radio hasn't been read. */
+    private boolean groupRows(List<TermView.Row> c) {
+        if (channels.isEmpty()) {
+            para(c, "Read the radio first, so the app knows what it can tune and which channels are empty.", ALERT);
+            c.add(blank());
+            c.add(connected() ? button("Read radio", HOT, this::readRadio) : button("Connect radio", HOT, () -> go("radio")));
+            return false;
+        }
+        int g = curGroup(), n = emptySlots().size();
+        if (hasGroups()) c.add(button("Group: " + (g >= 0 ? groupLabel(g) : "?") + " (change)", HOT,
+                () -> pickGroup("Put the channels in which group? ► = the group the radio is on.")));
+        Proto.DevInfo d = devInfo;
+        if (d != null && d.regionCount > 1 && g >= 0) {
+            c.add(button(groupCache.isEmpty() ? "Look for repeats in all " + d.regionCount + " groups" : "All groups checked (check again)",
+                    groupCache.isEmpty() ? SEC0 : DIM, this::checkAllGroups));
+        }
+        para(c, n + " empty channel" + (n == 1 ? "" : "s") + (hasGroups() ? " in this group" : "") + ".", n > 0 ? STN : ALERT);
+        return true;
+    }
+
+    /** Reads every group's channels, to find repeats. Goes back to the group it started on. Nothing is written. */
+    private void checkAllGroups() {
+        if (!connected()) {
+            showMessage("Connect the radio first", ALERT);
+            return;
+        }
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return;
+        }
+        final int home = curGroup(), groups = devInfo == null ? 0 : devInfo.regionCount;
+        if (home < 0 || groups < 2) return;
+        Runnable go = () -> worker.execute(() -> {
+            Map<Integer, List<Channel>> all = new java.util.TreeMap<>();
+            String err = "";
+            try {
+                groupCache = Collections.emptyMap();
+                for (int g = 0; g < groups && err.isEmpty(); g++) {
+                    if (g == home) continue;                                 // already read
+                    if (!switchGroupNow(g)) {
+                        err = "The radio didn't switch to group " + (g + 1);
+                        break;
+                    }
+                    List<Channel> got = new ArrayList<>();
+                    for (int i = 0; i < channelCount(); i++) {
+                        setBusy("Group " + (g + 1) + " of " + groups + ": channel " + (i + 1) + "...");
+                        Proto.Msg m = link.request(Proto.readRfCh(i), 3000);
+                        if (m == null) {
+                            err = "The radio stopped answering in group " + (g + 1);
+                            break;
+                        }
+                        if (m.status() == Proto.OK) got.add(Channel.decode(m.body, 1, m.body.length - 1));
+                    }
+                    all.put(g, got);
+                }
+                if (!switchGroupNow(home)) {
+                    // the channels on screen belong to the first group: don't let them be mistaken for another one's
+                    channels.clear();
+                    showMessage("The radio didn't go back to " + groupLabel(home) + ". Pick the group again before writing.", ALERT);
+                    return;
+                }
+                if (!err.isEmpty()) {
+                    showMessage(err + ". Nothing was changed.", ALERT);
+                    return;
+                }
+                groupCache = all;
+                showMessage("Checked all " + groups + " groups. Repeats are unticked.", STN);
+            } catch (InterruptedException ignored) {
+            } finally {
+                setBusy(null);
+                refresh();
+            }
+        });
+        String q = "Read all " + groups + " groups to find repeats? The radio switches through them and comes back to "
+                + groupLabel(home) + ". Nothing is written.";
+        if (draft != null && changedCount() > 0) q += " Your channel edits that aren't written yet are thrown away.";
+        confirm(q, go);
+    }
+
+    private void buildSets(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "READY-MADE CHANNELS", "Pick a set, or single channels");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (!groupRows(c)) {
+            c.add(blank());
+            frame(rows, c);
+            return;
+        }
+        c.add(blank());
+        for (StandardChannels.Group g : StandardChannels.all()) {
+            int n = 0, have = 0;
+            for (StandardChannels.Ch ch : g.channels) {
+                if (!Fit.rx(radioBands, ch.rxHz, false)) continue;
+                n++;
+                if (!whereIn(ch.rxHz, ch.txHz, setRxOnly(ch), 0, 0).isEmpty()) have++;
+            }
+            boolean built = g.frsGmrs && devInfo != null && devInfo.gmrs;
+            String tag = built ? "built in" : n == 0 ? "can't tune" : have == n ? "all in" : have > 0 ? have + "/" + n + " in" : n + " ch";
+            TermView.Row r = new TermView.Row().add(" ► ", HOT).add(pad(g.title, W - 15), n == 0 || built ? DIM : SEC0).add(pad(tag, 12), SUB, false);
+            final boolean any = n > 0;
+            r.tap = col -> {
+                if (built) showMessage("This radio already has the FRS/GMRS channels built in", DIM);
+                else if (!any) showMessage("This radio can't tune any of these", ALERT);
+                else {
+                    setOpen = g;
+                    setOff.clear();
+                    go("setpick");
+                }
+            };
+            r.pressTok = SEC0;
+            c.add(r);
+            c.add(blank());
+        }
+        para(c, "They go in the first empty channels. Nothing changes on the radio until you write.", DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    /** Receive only by its nature, or because this radio can't transmit there. */
+    private boolean setRxOnly(StandardChannels.Ch ch) {
+        return ch.rxOnly || !Fit.tx(radioBands, ch.txHz);
+    }
+
+    private void buildSetPick(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        final StandardChannels.Group g = setOpen;
+        pageHeader(rows, imgs, g == null ? "CHANNELS" : g.title.toUpperCase(Locale.US), "Ready-made channels");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (g == null || !groupRows(c)) {
+            c.add(blank());
+            frame(rows, c);
+            return;
+        }
+        final List<StandardChannels.Ch> pick = new ArrayList<>(), can = new ArrayList<>();
+        List<TermView.Row> list = new ArrayList<>();
+        int hidden = 0;
+        for (StandardChannels.Ch ch : g.channels) {
+            if (!Fit.rx(radioBands, ch.rxHz, false)) {
+                hidden++;
+                continue;
+            }
+            boolean ro = setRxOnly(ch);
+            final String in = whereIn(ch.rxHz, ch.txHz, ro, 0, 0);
+            boolean on = in.isEmpty() && !setOff.contains(ch.name);
+            if (in.isEmpty()) can.add(ch);
+            if (on) pick.add(ch);
+            TermView.Row r = new TermView.Row().add(on ? "[■] " : in.isEmpty() ? "[ ] " : " =  ", on ? HOT : DIM)
+                    .add(pad(ch.name, 11), in.isEmpty() ? HrlTheme.sec(list.size()) : DIM, on).add(Channel.mhz(ch.rxHz) + " ", in.isEmpty() ? SEC0 : DIM, false)
+                    .add(fit(!in.isEmpty() ? in : ro ? "RX only" : ch.txHz != ch.rxHz ? "+5.000" : ch.wide ? "" : "narrow", 11), in.isEmpty() ? SUB : STN, false);
+            r.tap = col -> {
+                if (!in.isEmpty()) showMessage(ch.name + " is already in the radio: " + in, DIM);
+                else if (!setOff.remove(ch.name)) setOff.add(ch.name);
+                render(false);
+            };
+            r.pressTok = SEC0;
+            list.add(r);
+            if (!ch.note.isEmpty()) {
+                TermView.Row nr = new TermView.Row().add("    " + fit(ch.note, W - 4), DIM, false);
+                nr.tap = r.tap;
+                nr.pressTok = SEC0;
+                list.add(nr);
+            }
+        }
+        para(c, g.info, DIM);
+        int free = emptySlots().size();
+        if (pick.size() > free) para(c, pick.size() + " ticked, but only " + free + " fit here. Untick some or change the group.", ALERT);
+        c.add(blank());
+        c.add(button(pick.isEmpty() ? "Nothing ticked" : "ADD " + pick.size() + " TO EMPTY CHANNELS", pick.isEmpty() || pick.size() > free ? DIM : HOT, () -> addSet(pick)));
+        c.add(button("Tick all", SEC0, () -> {
+            setOff.clear();
+            render(false);
+        }));
+        c.add(button("Tick none", SEC0, () -> {
+            for (StandardChannels.Ch ch : can) setOff.add(ch.name);
+            render(false);
+        }));
+        c.add(blank());
+        c.addAll(list);
+        c.add(blank());
+        para(c, "= is already in the radio, so it's skipped.", DIM);
+        if (hidden > 0) para(c, hidden + " not shown: this radio can't tune " + (hidden == 1 ? "it." : "them."), DIM);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private boolean room(int want, List<Integer> free) {
+        if (busy != null) {
+            showMessage("Busy: " + busy, ALERT);
+            return false;
+        }
+        if (want == 0) {
+            showMessage("Tick at least one channel", ALERT);
+            return false;
+        }
+        if (free.size() >= want) return true;
+        showMessage(want + " ticked, but only " + free.size() + " empty channel" + (free.size() == 1 ? "" : "s")
+                + (hasGroups() ? " in this group. Untick some or change the group." : ". Untick some or clear some channels."), ALERT);
+        return false;
+    }
+
+    private void addSet(List<StandardChannels.Ch> add) {
+        List<Integer> free = emptySlots();
+        if (!room(add.size(), free) || !openDraft()) return;
+        for (int j = 0; j < add.size(); j++) {
+            StandardChannels.Ch s = add.get(j);
+            Channel ch = draft.get(free.get(j));
+            boolean ro = setRxOnly(s);
+            ch.programFull(s.name, s.rxHz, ro ? s.rxHz : s.txHz, 0, 0, s.wide, s.power, true, ro, false);
+        }
+        added(free, add.size());
+    }
+
+    private void added(List<Integer> free, int n) {
+        lastMoved = free.get(0);
+        picked = null;
+        backTo("chans");
+        showMessage(n + " channel" + (n == 1 ? " goes in CH " + (free.get(0) + 1) : "s go in CH " + (free.get(0) + 1) + "-" + (free.get(n - 1) + 1))
+                + " when you write", HOT);
+    }
+
+    // ---------------------------------------------------------------- CHIRP
+
+    private void pickChirp() {
+        if (channels.isEmpty()) {
+            showMessage("Read the radio first, so the app knows what it can tune", ALERT);
+            return;
+        }
+        if (chirp != null) {
+            menuDialog("CHIRP CSV", null, new String[]{"Go on with " + fit(chirpFile, 24), "Open another file…"}, -1, "CANCEL", w -> {
+                if (w == 0) go("chirp");
+                else openChirp();
+            });
+            return;
+        }
+        openChirp();
+    }
+
+    private void openChirp() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");                       // phones disagree about what type a .csv is
+        try {
+            startActivityForResult(i, REQ_CHIRP);
+        } catch (Exception e) {
+            showMessage("This phone has no file picker", ALERT);
+        }
+    }
+
+    private void loadChirp(Uri uri) {
+        if (channels.isEmpty()) {
+            showMessage("Read the radio first, then open the file again", ALERT);
+            return;
+        }
+        final List<Proto.Band> bands = radioBands;
+        final boolean med = mediumPower();
+        new Thread(() -> {
+            String err = "", name = "CHIRP file";
+            List<ChirpCsv.Row> got = null;
+            try {
+                try (android.database.Cursor q = getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (q != null && q.moveToFirst() && q.getString(0) != null) name = q.getString(0);
+                } catch (Exception ignored) {
+                }
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IOException("can't open it");
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        o.write(buf, 0, n);
+                        if (o.size() > ChirpCsv.MAX_BYTES) throw new IOException("it's too big to be a channel list");
+                    }
+                }
+                got = ChirpCsv.read(new String(o.toByteArray(), java.nio.charset.StandardCharsets.UTF_8), bands, med);
+            } catch (IllegalArgumentException e) {
+                err = e.getMessage();
+            } catch (Exception e) {
+                err = "Couldn't read the file: " + e.getMessage();
+            }
+            final String error = err, file = name;
+            final List<ChirpCsv.Row> rows = got;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (rows == null) {
+                    showMessage(error, ALERT);
+                    return;
+                }
+                chirp = rows;
+                chirpFile = file;
+                chirpSeen = "";
+                if (screen.equals("chirp")) render(true);
+                else go("chirp");
+            });
+        }, "chirp").start();
+    }
+
+    private String whereIn(ChirpCsv.Row r) {
+        return whereIn(r.rxHz, r.txHz, r.receiveOnly(), r.txSub, r.rxSub);
+    }
+
+    private void buildChirp(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        final List<ChirpCsv.Row> all = chirp;
+        pageHeader(rows, imgs, "CHIRP IMPORT", all == null ? "No file open" : chirpFile);
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        if (all == null || !groupRows(c)) {
+            if (all == null) c.add(button("Open a CHIRP CSV", HOT, this::pickChirp));
+            c.add(blank());
+            frame(rows, c);
+            return;
+        }
+        // repeats start unticked; tick one again to add it anyway
+        String seen = curGroup() + "/" + System.identityHashCode(groupCache) + "/" + System.identityHashCode(all);
+        if (!seen.equals(chirpSeen)) {
+            chirpSeen = seen;
+            for (ChirpCsv.Row r : all) if (r.usable() && !whereIn(r).isEmpty()) r.ticked = false;
+        }
+        int free = emptySlots().size(), good = 0, ticked = 0, repeaters = 0, oob = 0;
+        for (ChirpCsv.Row r : all) {
+            if (r.usable()) good++;
+            if (!r.ticked) continue;
+            ticked++;
+            if (r.isRepeater()) repeaters++;
+            if (r.outsideHam()) oob++;
+        }
+        int bad = all.size() - good;
+        para(c, all.size() + " in the file: " + good + " can go in" + (bad > 0 ? ", " + bad + " can't (listed at the end)." : "."), bad > 0 ? ALERT : SUB);
+        if (oob > 0) para(c, "! " + oob + " ticked transmit" + (oob == 1 ? "s" : "") + " outside the ham bands.", ALERT);
+        if (ticked > free) para(c, ticked + " ticked, but only " + free + " fit here.", ALERT);
+        c.add(blank());
+        c.add(button(ticked == 0 ? "Nothing ticked" : "ADD " + ticked + " TO EMPTY CHANNELS", ticked > 0 && ticked <= free ? HOT : DIM, this::addChirp));
+        if (ticked > free && free > 0) c.add(button("Tick only the first " + free, HOT, () -> {
+            int n = 0;
+            for (ChirpCsv.Row r : all) if (r.ticked && ++n > free) r.ticked = false;
+            render(false);
+        }));
+        c.add(button("Tick all", SEC0, () -> tickChirp(true)));
+        c.add(button("Tick none", SEC0, () -> tickChirp(false)));
+        if (repeaters > 0) c.add(button("Copy " + repeaters + " to My repeaters", SEC0, this::chirpToMine));
+        c.add(button("Open another file", SEC0, this::openChirp));
+        c.add(blank());
+        para(c, "Tap a name to rename it or turn its transmit off.", DIM);
+        c.add(blank());
+        int i = 0;
+        for (ChirpCsv.Row r : all) {
+            if (!r.usable()) continue;
+            String off = r.receiveOnly() ? "RXONLY" : r.txHz == r.rxHz ? "simplx" : String.format(Locale.US, "%+.3f", (r.txHz - r.rxHz) / 1e6);
+            TermView.Row t = new TermView.Row().add(r.ticked ? "[■] " : "[ ] ", r.ticked ? HOT : DIM)
+                    .add(pad(r.name.isEmpty() ? "(no name)" : r.name, 11), HrlTheme.sec(i++), r.ticked)
+                    .add(Channel.mhz(r.rxHz) + " ", SEC0, false).add(fit(off, 8), SEC0, false);
+            t.tap = col -> {
+                if (col < 7) {
+                    r.ticked = !r.ticked;
+                    render(false);
+                } else {
+                    chirpMenu(r);
+                }
+            };
+            t.pressTok = SEC0;
+            c.add(t);
+            String tone = tones(r);
+            String more = (r.am ? "AM" : r.wide ? "wide" : "narrow") + " · " + (r.receiveOnly() ? "" : "power " + r.power + " · ") + tone + (r.scan ? "" : " · no scan");
+            for (String l : wrap(more, W - 4)) {
+                TermView.Row m = new TermView.Row().add("    " + l, DIM, false);
+                m.tap = t.tap;
+                m.pressTok = SEC0;
+                c.add(m);
+            }
+            String in = whereIn(r);
+            if (!r.added.isEmpty()) c.add(text("    put in the editor" + (r.added.equals("-") ? "" : " for " + r.added), STN));
+            else if (!in.isEmpty()) c.add(text("    already in the radio: " + in, STN));
+            if (r.outsideHam()) c.add(text("    ! TX " + Channel.mhz(r.txHz) + ": not a ham band", ALERT));
+            for (String n : r.notes) for (String l : wrap(n, W - 4)) c.add(text("    " + l, SUB));
+        }
+        if (bad > 0) {
+            c.add(blank());
+            c.add(new TermView.Row().add(" CAN'T GO IN THIS RADIO ", ALERT, true, true).noPress());
+            for (ChirpCsv.Row r : all) {
+                if (r.usable()) continue;
+                c.add(text((r.number.isEmpty() ? "line " + r.line : "#" + r.number) + " " + (r.fileName.isEmpty() ? "(no name)" : r.fileName)
+                        + (r.rxHz > 0 ? "  " + Channel.mhz(r.rxHz) : ""), SEC0));
+                for (String l : wrap(r.problem, W - 4)) c.add(text("    " + l, ALERT));
+            }
+        }
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    private static String tones(ChirpCsv.Row r) {
+        String t = r.receiveOnly() ? "" : Channel.subAudio(r.txSub), x = Channel.subAudio(r.rxSub);
+        if (t.isEmpty() && x.isEmpty()) return "no tone";
+        if (x.isEmpty()) return "tone " + t;
+        return t.isEmpty() ? "RX tone " + x : t.equals(x) ? "tone sq " + t : "TX " + t + " RX " + x;
+    }
+
+    private void tickChirp(boolean on) {
+        for (ChirpCsv.Row r : chirp) r.ticked = on && r.usable() && r.added.isEmpty() && whereIn(r).isEmpty();
+        render(false);
+    }
+
+    private void chirpMenu(ChirpCsv.Row r) {
+        String info = "Line " + r.line + " of the file. " + (r.fileName.isEmpty() ? "It has no name there." : "Its name there: " + r.fileName);
+        List<String> opts = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        opts.add("Rename…");
+        acts.add(() -> textDialog("NAME", "Up to 10 characters, as the radio shows it. Blank for no name.", r.name, false, v -> {
+            String n = v.trim();
+            if (!n.isEmpty() && !Repeater.validName(n)) {
+                showMessage("Use up to 10 plain characters", ALERT);
+                return false;
+            }
+            r.name = n;
+            render(false);
+            return true;
+        }));
+        opts.add(r.ticked ? "Leave it out" : "Put it in");
+        acts.add(() -> {
+            r.ticked = !r.ticked;
+            render(false);
+        });
+        if (!r.rxOnly) {
+            opts.add(r.txOffByUser ? "Turn transmit back on" : "Turn transmit off (receive only)");
+            acts.add(() -> {
+                r.txOffByUser = !r.txOffByUser;
+                render(false);
+            });
+        }
+        menuDialog(r.name.isEmpty() ? Channel.mhz(r.rxHz) : r.name + "  " + Channel.mhz(r.rxHz), info, opts.toArray(new String[0]), -1, "BACK",
+                w -> acts.get(w).run());
+    }
+
+    private void addChirp() {
+        final List<ChirpCsv.Row> add = new ArrayList<>();
+        List<String> oob = new ArrayList<>();
+        for (ChirpCsv.Row r : chirp) {
+            if (!r.ticked) continue;
+            add.add(r);
+            if (r.outsideHam()) oob.add((r.name.isEmpty() ? "" : r.name + " ") + Channel.mhz(r.txHz));
+        }
+        if (!room(add.size(), emptySlots())) return;
+        Runnable go = () -> {
+            List<Integer> free = emptySlots();
+            if (!room(add.size(), free) || !openDraft()) return;
+            for (int j = 0; j < add.size(); j++) {
+                ChirpCsv.Row r = add.get(j);
+                r.putIn(draft.get(free.get(j)));
+                r.added = curGroup() >= 0 ? "G" + (curGroup() + 1) : "-";
+                r.ticked = false;
+            }
+            added(free, add.size());
+        };
+        if (oob.isEmpty()) {
+            go.run();
+            return;
+        }
+        String some = String.join(", ", oob.subList(0, Math.min(6, oob.size()))) + (oob.size() > 6 ? " and " + (oob.size() - 6) + " more" : "");
+        confirm(oob.size() + (oob.size() == 1 ? " of these transmits" : " of these transmit") + " outside the ham bands: " + some
+                + ". Add them with transmit on?", go);
+    }
+
+    private void chirpToMine() {
+        int n = 0, had = 0;
+        synchronized (Repeaters.mine) {
+            for (ChirpCsv.Row r : chirp) {
+                if (!r.ticked || !r.isRepeater()) continue;
+                boolean there = false;
+                for (Repeater m : Repeaters.mine) if (m.outHz == r.rxHz && m.txHz() == r.txHz && m.txTone == r.txSub) there = true;
+                if (there) {
+                    had++;
+                    continue;
+                }
+                Repeater m = new Repeater();
+                m.mine = true;
+                m.id = System.currentTimeMillis() + "-" + r.line;
+                m.call = r.name.isEmpty() ? Channel.mhz(r.rxHz) : r.name;
+                m.mode = "FM";
+                m.outHz = r.rxHz;
+                m.offHz = r.txHz - r.rxHz;
+                m.txTone = r.txSub;
+                m.rxTone = r.rxSub;
+                m.lat = m.lon = Double.NaN;
+                Repeaters.mine.add(m);
+                n++;
+            }
+        }
+        if (n > 0) saveMine();
+        render(false);
+        showMessage(n + " copied to My repeaters" + (had > 0 ? ", " + had + " already there" : "") + ". CHIRP files have no locations: add them there.", STN);
+    }
+
     private void buildGroups(List<TermView.Row> rows, List<TermView.Img> imgs) {
         Proto.DevInfo di = devInfo;
         int n = di != null ? di.regionCount : 0;
@@ -2043,6 +2555,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     /** Worker thread. Sends SET_REGION (no reply) and polls the radio's status until it reports group g. */
     private boolean switchGroupNow(int g) throws InterruptedException {
         if (g == curGroup()) return true;
+        if (!groupCache.isEmpty() && curGroup() >= 0) {         // what's been written since the groups were checked
+            Map<Integer, List<Channel>> all = new java.util.TreeMap<>(groupCache);
+            all.put(curGroup(), channelsById());
+            groupCache = all;
+        }
         handler.post(() -> {
             draft = null;
             draftBase = null;
@@ -2898,6 +3415,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         mapView.setLook(theme, prefs.getBoolean(KEY_RADAR_MAP, true) ? tiles() : null, true, km());
         mapView.setMe(hasLoc() ? new double[]{locLat(), locLon()} : null);
         mapView.setCrosshair(spotFor != null && !tripMap);
+        if (coverRep != null && !tripMap) mapView.setShade(coverBmp, coverBox, new double[]{coverRep.lat, coverRep.lon, coverKm});
+        else mapView.setShade(null, null, null);
         List<TermView.Row> top = new ArrayList<>(), bot = new ArrayList<>();
         if (tripMap) buildTripMap(top, bot);
         else buildMap(top, bot);
@@ -2972,7 +3491,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 new Tab("BOTH", SEC0, show.equals("both"), () -> setMapShow("both")),
                 new Tab("BAND", SUB, false, () -> go("bands")),
                 new Tab("MENU", HOT, false, this::mapMenu));
-        if (mapSel != null) {
+        if (coverRep != null && (mapSel == null || isCover(mapSel))) {
+            coverRows(bot);
+        } else if (mapSel != null) {
             pinRows(bot, mapSel);
             boolean on = marks().contains(mapSel.key());
             final Repeater r = mapSel;
@@ -3171,6 +3692,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(button(on ? "Unmark this repeater" : "Mark this repeater", on ? SEC0 : HOT, () -> toggleMark(r)));
         if (r.hasLoc()) {
             c.add(button("Check line of sight", HOT, () -> openSight(r)));
+            c.add(button("Show coverage", HOT, () -> openCover(r)));
             c.add(button("Show on the map", SEC0, () -> {
                 mapSel = r;
                 holdMap();
@@ -3230,6 +3752,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
             r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
         }
+        if (isCover(r)) clearCover();           // it was worked out for the old spot
         spotVersion++;
         showMessage(ll != null ? "Spot saved for " + r.call : "Back to the listed spot", HOT);
         render(false);
@@ -3315,19 +3838,24 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             terrainStore = new TileCache(getCacheDir(), areasDir(), "terrain", "png", 600, versionName(), MapSource.TERRAIN, (z, x, y) -> { });
             terrain = new Terrain((z, x, y) -> {
                 byte[] d = terrainStore.read(z, x, y);
-                if (d == null || d.length == 0) return null;
-                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                o.inScaled = false;
-                Bitmap b = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, o);
-                if (b == null || b.getWidth() != 256 || b.getHeight() != 256) return null;
-                int[] px = new int[65536];
-                b.getPixels(px, 0, 256, 0, 0, 256, 256);
-                b.recycle();
-                return px;
+                return d == null ? null : terrainPixels(d);
             });
         }
         return terrainStore;
+    }
+
+    /** A terrain tile's 256 x 256 points, or null if the picture is no good. */
+    private static int[] terrainPixels(byte[] d) {
+        if (d.length == 0) return null;
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        o.inScaled = false;
+        Bitmap b = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, o);
+        if (b == null || b.getWidth() != 256 || b.getHeight() != 256) return null;
+        int[] px = new int[65536];
+        b.getPixels(px, 0, 256, 0, 0, 256, 256);
+        b.recycle();
+        return px;
     }
 
     /** Works the path out in the background: gets any terrain that isn't on the phone, then does the math. */
@@ -3424,6 +3952,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     else if (hasLoc()) setSightFrom(null, "");
                     else go("loc");
                 })));
+        heightFields(f, r);
+        para(f, "An estimate from the bare ground only. It doesn't count trees or buildings, and the height data can be off by a few meters.", ALERT);
+        f.add(blank());
+        para(f, "It allows for the earth's curve and for the room a signal needs at this frequency.", DIM);
+        terrainCredit(f);
+        f.add(blank());
+        frame(rows, f);
+    }
+
+    /** Both antennas' heights and how good the repeater's location is, for the line of sight and coverage pages. */
+    private void heightFields(List<TermView.Row> f, Repeater r) {
+        double me = antMe(), rpt = antOf(r);
         f.add(tripField("YOURS", height(me) + " antenna", HOT, () -> askHeight("YOUR ANTENNA", "A handheld is about 5 ft (1.5 m) up.", me,
                 v -> prefs.edit().putFloat(KEY_ANT_ME, (float) v).apply())));
         f.add(tripField("THEIRS", antText(r), HOT, () -> menuDialog("REPEATER ANTENNA", "Few listings give a height, so the rest use a default.",
@@ -3443,24 +3983,21 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             else spotMenu(r);
         }));
         f.add(blank());
-        para(f, "An estimate from the bare ground only. It doesn't count trees or buildings, and the height data can be off by a few meters.", ALERT);
-        f.add(blank());
-        para(f, "It allows for the earth's curve and for the room a signal needs at this frequency.", DIM);
-        TermView.Row credit = new TermView.Row();
+    }
+
+    private void terrainCredit(List<TermView.Row> f) {
+        TermView.Row credit;
         for (String l : wrap(MapSource.TERRAIN_CREDIT, W)) {
             credit = new TermView.Row().add(l, DIM, false);
             credit.tap = col -> openUrl(MapSource.TERRAIN_URL);
             credit.pressTok = DIM;
             f.add(credit);
         }
-        f.add(blank());
-        frame(rows, f);
     }
 
     /** The plain answer. */
     private void sightAnswer(List<TermView.Row> c, Repeater r, Sight.Result s) {
-        boolean rough = !r.spot && r.where != Repeater.GOOD;
-        if (rough) {
+        if (!r.spot && r.where != Repeater.GOOD) {
             for (String l : wrap(r.where == Repeater.ROUGH ? "ROUGH LOCATION, DON'T TRUST THIS: it's placed at its town's center. Set its exact spot below."
                     : "CHECK THE SPOT: several listings share this exact point, or it's rounded.", COLS - 2)) {
                 c.add(new TermView.Row().add(" " + l, ALERT, true).noPress());
@@ -3489,6 +4026,298 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(new TermView.Row().add(" ", SEC0).add(head, tok, true, true).add("  " + dist(s.km) + " "
                 + Geo.compass(Geo.bearing(sightFrom()[0], sightFrom()[1], r.lat, r.lon)), SUB, false).noPress());
         for (String l : wrap(more, COLS - 2)) c.add(new TermView.Row().add(" " + l, SEC0, false).noPress());
+    }
+
+    // ================================================================ coverage
+
+    static final String KEY_COVER = "coverRange";
+    private static final int[] COVER_MI = {10, 25, 50, 75}, COVER_KM = {15, 40, 80, 120};
+    private Repeater coverPage;                         // on the coverage page
+    private Repeater coverRep;                          // on the map, or being worked out for it
+    private double coverKm;
+    private String coverKey = "", coverError = "", coverHeights = "";
+    private Coverage.Result cover;
+    private Bitmap coverBmp;
+    private double[] coverBox;                          // the picture's place in the world, 0-1: left, top, right, bottom
+    private AtomicBoolean coverCancel;                  // the job that's running
+    private volatile int coverPct;
+    private volatile String coverStep = "";
+
+    private int coverRange() {
+        return Math.max(0, Math.min(COVER_MI.length - 1, prefs.getInt(KEY_COVER, 2)));
+    }
+
+    private String coverText(int i) {
+        return km() ? COVER_KM[i] + " km" : COVER_MI[i] + " mi";
+    }
+
+    private boolean isCover(Repeater r) {
+        return coverRep != null && r != null && (coverRep == r || coverRep.spotKey().equals(r.spotKey()));
+    }
+
+    private void openCover(Repeater r) {
+        coverPage = r;
+        go("cover");
+    }
+
+    private void clearCover() {
+        if (coverCancel != null) coverCancel.set(true);
+        coverCancel = null;
+        coverRep = null;
+        cover = null;
+        coverBmp = null;
+        coverBox = null;
+        coverKey = "";
+        coverError = "";
+    }
+
+    private void buildCover(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        final Repeater r = coverPage;
+        pageHeader(rows, imgs, "COVERAGE", r == null ? "" : r.call + ", " + r.freq() + " MHz");
+        if (r == null) return;
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        para(c, "Shades the area this repeater should reach, from the shape of the ground.", SEC0);
+        c.add(blank());
+        String rough = roughText(r);
+        if (!rough.isEmpty()) {
+            para(c, rough, ALERT);
+            c.add(blank());
+        }
+        heightFields(c, r);
+        c.add(tripField("OUT TO", coverText(coverRange()), HOT, () -> {
+            String[] o = new String[COVER_MI.length];
+            for (int i = 0; i < o.length; i++) o[i] = coverText(i);
+            menuDialog("HOW FAR OUT", "Further takes longer and uses more terrain.", o, coverRange(), "CANCEL", w -> {
+                prefs.edit().putInt(KEY_COVER, w).apply();
+                render(false);
+            });
+        }));
+        c.add(blank());
+        if (ants.getFloat(r.key(), -1) < 0 && Double.isNaN(r.agl)) {
+            para(c, "The repeater's antenna height is a guess. Set it if you know it: it matters a lot.", ALERT);
+            c.add(blank());
+        }
+        c.add(button("SHOW IT ON THE MAP", HOT, () -> startCover(r)));
+        c.add(blank());
+        para(c, "An estimate from the bare ground only. It doesn't count trees or buildings, or how strong the repeater is.", ALERT);
+        c.add(blank());
+        para(c, "It uses terrain saved on this phone first. With internet it gets the rest, less detailed for a big area. "
+                + "For a single place, line of sight is the better check.", DIM);
+        terrainCredit(c);
+        c.add(blank());
+        frame(rows, c);
+    }
+
+    /** What's wrong with the repeater's location, or "". */
+    private static String roughText(Repeater r) {
+        if (r.spot || r.where == Repeater.GOOD) return "";
+        return r.where == Repeater.ROUGH ? "ROUGH LOCATION: it's placed at its town's center, so this may be well off. Set its exact spot below."
+                : "CHECK THE SPOT: several listings share this exact point, or it's rounded. This may be off.";
+    }
+
+    private void startCover(Repeater r) {
+        workCover(r);
+        mapSel = r;
+        holdMap();
+        mapView.center(r.lat, r.lon, coverKm * 1.05);
+        go("map");
+    }
+
+    /** Starts working the coverage out, unless it's already done or running. */
+    private void workCover(Repeater r) {
+        final double rpt = antOf(r), me = antMe(), lat = r.lat, lon = r.lon, hz = r.outHz;
+        final int range = coverRange();
+        final double dist = km() ? COVER_KM[range] : COVER_MI[range] * Geo.KM_PER_MI;
+        String key = String.format(Locale.US, "%s,%.6f,%.6f,%.2f,%.2f,%.1f,%d", r.spotKey(), lat, lon, rpt, me, dist, r.outHz);
+        boolean have = key.equals(coverKey) && coverError.isEmpty() && (cover != null && cover.missing == 0 || coverCancel != null);
+        if (have) return;
+        clearCover();
+        coverRep = r;
+        coverKey = key;
+        coverKm = dist;
+        coverHeights = antText(r).replace("a guess: not listed", "a guess") + ", yours " + height(me);
+        coverPct = 0;
+        coverStep = "Getting the ground heights";
+        final AtomicBoolean job = new AtomicBoolean();
+        coverCancel = job;
+        terrainStore();
+        final int hot = theme.color(HrlTheme.HOT), stn = theme.color(STN), sub = theme.color(SUB);
+        new Thread(() -> workOutCover(job, lat, lon, dist, rpt, me, hz, stn & 0xffffff | 0x70000000, hot & 0xffffff | 0x90000000,
+                sub & 0xffffff | 0xa0000000), "coverage").start();
+    }
+
+    /** Background thread: gathers the terrain, works out the shading and draws it. */
+    private void workOutCover(AtomicBoolean job, double lat, double lon, double dist, double rpt, double me, double hz, int likely, int maybe, int none) {
+        String err = "";
+        Coverage.Result res = null;
+        Bitmap bmp = null;
+        double[] box = null;
+        try {
+            HeightGrid g = new HeightGrid(lat, lon, dist);
+            coverTerrain(job, g);
+            if (!job.get()) {
+                coverStep = "Working out the coverage";
+                int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+                res = Coverage.work(g, lat, lon, dist, rpt, me, hz, threads, job, d -> coverProgress(job, 50 + (int) (d * 45)));
+            }
+            if (res != null) {
+                int side = 720;
+                int[] px = Coverage.picture(res, g, side, likely, maybe, none);
+                bmp = Bitmap.createBitmap(px, side, side, Bitmap.Config.ARGB_8888);
+                double[] a = MapMath.world(g.north, g.west, 0), b = MapMath.world(g.south, g.east, 0);
+                box = new double[]{a[0] / 256, a[1] / 256, b[0] / 256, b[1] / 256};
+            }
+        } catch (Throwable e) {                     // running out of memory too: say so instead of closing the app
+            onLog("coverage: " + e);
+            Throwable why = e.getCause() != null ? e.getCause() : e;
+            err = why instanceof OutOfMemoryError ? "This phone ran out of memory. Try a shorter distance."
+                    : why instanceof IOException ? why.getMessage() + " Get online, or save this area with terrain first."
+                    : "Couldn't work it out. The log has the details.";
+        }
+        final String error = err;
+        final Coverage.Result done = res;
+        final Bitmap pic = bmp;
+        final double[] where = box;
+        runOnUiThread(() -> {
+            if (coverCancel != job) return;         // cancelled, or another one was started
+            coverCancel = null;
+            coverError = error;
+            cover = done;
+            coverBmp = pic;
+            coverBox = where;
+            if (screen.equals("map")) render(false);
+        });
+    }
+
+    private long coverDrawn;
+
+    private void coverProgress(AtomicBoolean job, int pct) {
+        coverPct = pct;
+        long now = System.currentTimeMillis();
+        if (now - coverDrawn < 400) return;
+        coverDrawn = now;
+        handler.post(() -> {
+            if (coverCancel == job && screen.equals("map")) render(false);
+        });
+    }
+
+    /**
+     * Fills the grid: full-detail terrain that's on the phone wins, the rest is downloaded (coarser for a big circle).
+     * What can't be had stays empty, and shows as "no terrain".
+     */
+    private void coverTerrain(AtomicBoolean job, HeightGrid g) throws Exception {
+        final TileCache store = terrainStore();
+        final int dz = g.downloadZoom();
+        final Set<Long> base = g.tiles(dz, 10_000);
+        final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger(),
+                fails = new java.util.concurrent.atomic.AtomicInteger(), got = new java.util.concurrent.atomic.AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+        try {
+            for (long id : base) jobs.add(pool.submit(() -> {
+                if (job.get()) return null;
+                int[] t = MapMath.tileOf(id);
+                List<int[]> fine = new ArrayList<>();
+                boolean covered = false;
+                for (int z = dz + 1; z <= Terrain.ZOOM; z++) {
+                    List<int[]> in = g.inside(dz, t[1], t[2], z);
+                    int have = 0;
+                    for (int[] f : in) if (store.find(f[0], f[1], f[2]) != null) {
+                        fine.add(f);
+                        have++;
+                    }
+                    covered |= have == in.size();
+                }
+                if (!covered) {
+                    byte[] d = store.read(dz, t[1], t[2]);
+                    // no signal: after a few tries with nothing back, don't wait for each of the others
+                    if (d == null && !(got.get() == 0 && fails.get() >= 4)) {
+                        try {
+                            d = store.fetch(dz, t[1], t[2]);
+                            got.incrementAndGet();
+                        } catch (IOException e) {
+                            fails.incrementAndGet();
+                        }
+                    }
+                    int[] px = d == null ? null : terrainPixels(d);
+                    if (px != null) {
+                        g.paint(dz, t[1], t[2], px);
+                    } else {
+                        for (int z = dz - 1; z >= HeightGrid.MIN_ZOOM; z--) {       // something coarser beats nothing
+                            int up = dz - z;
+                            byte[] c = store.read(z, t[1] >> up, t[2] >> up);
+                            int[] cp = c == null ? null : terrainPixels(c);
+                            if (cp == null) continue;
+                            g.paint(z, t[1] >> up, t[2] >> up, cp, dz, t[1], t[2]);
+                            break;
+                        }
+                    }
+                }
+                for (int[] f : fine) {
+                    if (job.get()) return null;
+                    byte[] d = store.read(f[0], f[1], f[2]);
+                    int[] px = d == null ? null : terrainPixels(d);
+                    if (px != null) g.paint(f[0], f[1], f[2], px);
+                }
+                coverProgress(job, 50 * n.incrementAndGet() / base.size());
+                return null;
+            }));
+            for (java.util.concurrent.Future<?> f : jobs) {
+                while (!f.isDone()) {
+                    if (job.get()) return;
+                    Thread.sleep(50);
+                }
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        if (fails.get() > 0) onLog("coverage: " + fails.get() + " terrain tiles couldn't be downloaded");
+    }
+
+    /** The map's bottom panel while coverage is showing. */
+    private void coverRows(List<TermView.Row> c) {
+        final Repeater r = coverRep;
+        String far = Math.round(km() ? coverKm : coverKm / Geo.KM_PER_MI) + (km() ? " km" : " mi");
+        c.add(new TermView.Row().add(" " + fit(r.call.isEmpty() ? "REPEATER" : r.call, 12) + " COVERAGE", HOT).add("  " + r.freq() + "  " + far, SEC0, false).noPress());
+        if (coverCancel != null) {
+            c.add(new TermView.Row().add(" " + coverStep + "  ", SEC0, false).add(coverPct + "%", HOT).noPress());
+            int bw = COLS - 2, fill = coverPct * bw / 100;
+            c.add(new TermView.Row().add(" ", DIM).add(rep('█', fill), HOT).add(rep('─', bw - fill), DIM).noPress());
+            tabs(c, new Tab("CANCEL", HOT, false, () -> {
+                clearCover();
+                render(false);
+                showMessage("Coverage cancelled", DIM);
+            }));
+            return;
+        }
+        if (!coverError.isEmpty()) {
+            for (String l : wrap(coverError, COLS - 2)) c.add(new TermView.Row().add(" " + l, ALERT, false).noPress());
+        } else if (cover != null) {
+            c.add(new TermView.Row().add(" ■ likely ", STN).add(" ▨ maybe ", HOT).add(cover.missing > 0 ? " · no terrain" : "", SUB, false).noPress());
+            for (String l : wrap("Antennas: theirs " + coverHeights, COLS - 2)) c.add(new TermView.Row().add(" " + l, SUB, false).noPress());
+            if (!r.spot && r.where == Repeater.ROUGH) c.add(new TermView.Row().add(" ! TOWN CENTER ONLY: this may be well off", ALERT).noPress());
+            else if (!r.spot && r.where == Repeater.CHECK) c.add(new TermView.Row().add(" ! Check its spot: this may be off", ALERT).noPress());
+            if (cover.missing > 0) {
+                String much = cover.missing < 0.01 ? "under 1%" : Math.round(cover.missing * 100) + "%";
+                for (String l : wrap("! Terrain is missing for " + much + " of it. Get online and try again, or save the area first.", COLS - 2)) {
+                    c.add(new TermView.Row().add(" " + l, ALERT, false).noPress());
+                }
+            }
+            c.add(new TermView.Row().add(" Estimate: no trees or buildings counted", DIM, false).noPress());
+        }
+        boolean again = !coverError.isEmpty() || cover != null && cover.missing > 0;
+        Tab change = new Tab("CHANGE", HOT, false, () -> openCover(r)), clear = new Tab("CLEAR", DIM, false, () -> {
+            clearCover();
+            render(false);
+        });
+        if (again) tabs(c, new Tab("TRY AGAIN", HOT, false, () -> {
+            coverKey = "";
+            workCover(r);
+            render(false);
+        }), change, clear);
+        else tabs(c, new Tab("DETAILS", SEC0, false, () -> openDetail(r)), change, clear);
     }
 
     // ================================================================ maps saved for offline use
@@ -4053,7 +4882,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (hasGroups()) checkRow(c, "Channel group", curGroup() >= 0 ? groupLabel(curGroup()) : "unknown", curGroup() >= 0 ? ST_OK : ST_INFO);
         c.add(blank());
         if (!conn) c.add(button("Connect radio", HOT, () -> go("radio")));
-        if (hasGroups()) c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, this::pickPushGroup));
+        if (hasGroups()) c.add(button("Group: " + (curGroup() >= 0 ? groupLabel(curGroup()) : "?") + " (change)", HOT, () -> pickGroup("Put the repeaters in which group? ► = the group the radio is on.")));
         String nm = naming().equals("auto") ? "AUTO (town + band)" : naming().equals("none") ? "NONE" : "CALLSIGN";
         c.add(button("Names: " + nm + " (change)", HOT, this::pickNaming));
         para(c, "Tap a channel below to give it your own name before writing.", DIM);
@@ -4190,7 +5019,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         showMessage("Start at CH " + ch + ". Tap another channel to change it, or BACK when done.", HOT);
     }
 
-    private void pickPushGroup() {
+    private void pickGroup(String info) {
         Proto.DevInfo di = devInfo;
         if (!connected() || di == null) {
             showMessage("Connect the radio first", ALERT);
@@ -4199,7 +5028,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String[] items = new String[di.regionCount];
         for (int g = 0; g < items.length; g++) items[g] = "Group " + (g + 1)
                 + (groupLabel(g).length() > 3 ? "  " + groupLabel(g).substring(3) : "");
-        menuDialog("PICK A GROUP", "Put the repeaters in which group? ► = the group the radio is on.", items, curGroup(), "CANCEL", which -> {
+        menuDialog("PICK A GROUP", info, items, curGroup(), "CANCEL", which -> {
             if (which == curGroup()) return;
             confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
                     () -> switchGroup(which));
@@ -5523,10 +6352,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- It allows for the earth's curve, and for the room a signal needs at that frequency.",
                         "! It's an estimate from the bare ground. Trees and buildings aren't counted, and the height data has errors.",
                         "",
+                        "# COVERAGE",
+                        "Shades the area a repeater should reach: tap a pin, DETAILS, then Show coverage.",
+                        "- LIKELY (solid): the ground leaves a clear path. MAYBE (stripes): the path is tight, or only a small rise is in the way. No shading: a hill or the earth's curve blocks it. Dots: no terrain for that part.",
+                        "- It uses the repeater's antenna height, yours, the frequency and the earth's curve. If the height is a guess, it says so.",
+                        "- GMRS repeaters are only placed at their town's center. Set the exact spot first, or the shading may be well off.",
+                        "- Behind several hills it's stricter than line of sight, which looks at the worst one only.",
+                        "- With no signal it uses the terrain saved on the phone, and says how much is missing.",
+                        "! It's an estimate. It doesn't count trees or buildings, and it doesn't know how strong the repeater is.",
+                        "",
                         "# WITH NO INTERNET",
                         "Pins, trips and distances always work. For the map and the ground heights, save them first:",
                         "1. Put the area on the screen, then MENU > Save this area. For a trip, use SAVE on its map.",
-                        "2. ROADS has main roads and towns and stays small. STREETS has every road. TERRAIN is for line of sight.",
+                        "2. ROADS has main roads and towns and stays small. STREETS has every road. TERRAIN is for line of sight and coverage.",
                         "3. Check the size and download. Keep the app open while it runs.",
                         "- A big area takes several downloads: the free map server allows 3,000 tiles and 50 MB in each, and you start each one.",
                         "- CONFIG > Offline maps shows what's saved, how much space it uses, and deletes it.",
@@ -5543,7 +6381,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Ham repeater data from HearHam.com, which offers its list free for apps. GMRS repeater data from myGMRS.com, used with permission. Fix listings at the source.",
                         "- Maps: OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors (ODbL). Place names and routes: Nominatim and OSRM.",
                         "- " + MapSource.TERRAIN_CREDIT + ". Served as AWS Terrain Tiles.",
-                        "- Not affiliated with BTECH, Benshi, Vero or Radioddity.",
+                        "- Ready-made channels checked against the FCC (47 CFR 95), the National Weather Service, the U.S. Coast Guard Navigation Center and ARRL's band plan.",
+                        "- CHIRP files are read from CHIRP's published description of their columns (chirpmyradio.com). No CHIRP code is included.",
+                        "- Line of sight and coverage use published radio math: ITU-R P.530 and P.526.",
+                        "- Not affiliated with BTECH, Benshi, Vero, Radioddity or CHIRP.",
                         "",
                         "! Use at your own risk. Keep a backup: the app makes one every time it reads the radio.",
                 };
@@ -5568,7 +6409,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- NAMES: on the Push page, Names picks callsign, AUTO (town + band, like ESCNDDO 2M or SMARCOS 70) or no name. A name you type for a repeater always wins.",
-                        "- FRS/GMRS: RADIO > Channels > Rearrange / edit > Add FRS/GMRS channels puts channels 1-22 and/or the repeater channels 15R-22R in the first empty slots.",
+                        "- READY-MADE: RADIO > Channels > Add ready-made channels has NOAA weather, ham calling, MURS, marine and FRS/GMRS. Take a whole set or tick single channels. They go in the first empty slots of the group you pick; ones already in the radio are skipped.",
+                        "- Weather and marine are receive only. MURS goes in with transmit on at high power; the FCC's MURS limit is 2 watts, so set Low with Edit to stay under it.",
+                        "- CHIRP: RADIO > Channels > Import a CHIRP CSV shows every channel in the file before anything is written. Tap a name to rename it or turn its transmit off. What the radio can't use is listed at the end, with the reason.",
+                        "- In a CHIRP import, ! means it would transmit outside the ham bands. Power goes to the nearest of high, medium or low, and long names are shortened to 10 characters.",
+                        "- REPEATS: Look for repeats in all groups reads the other groups too, then comes back. Without it, only the group you're on is checked.",
                         "- SELECT: RADIO > Channels > Rearrange / edit > Select channels ticks several at once, then clears, moves or sets the power of them together. Select range ticks everything between the first and last ticked.",
                         "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
                                 + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",
@@ -5657,6 +6502,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void setTheme(HrlTheme t) {
         theme = t;
+        clearCover();                           // its picture has the old theme's colours
         prefs.edit().putString(KEY_THEME, t.name).apply();
         render(false);
         showMessage("Theme: " + t.name, HOT);
@@ -5824,6 +6670,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         super.onActivityResult(req, res, data);
         if (req == REQ_BT_ON && res == RESULT_OK) {
             findRadio();
+            return;
+        }
+        if (req == REQ_CHIRP) {
+            if (res == RESULT_OK && data != null && data.getData() != null) loadChirp(data.getData());
             return;
         }
         if (req != REQ_EXPORT || res != RESULT_OK || data == null || data.getData() == null) return;

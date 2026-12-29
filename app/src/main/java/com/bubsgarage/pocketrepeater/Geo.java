@@ -36,6 +36,14 @@ final class Geo {
         return new double[]{Math.toDegrees(Math.atan2(z, Math.hypot(x, y))), Math.toDegrees(Math.atan2(y, x))};
     }
 
+    /** The {lat, lon} this far away in this direction. */
+    static double[] dest(double lat, double lon, double bearing, double km) {
+        double d = km / 6371.0088, t = Math.toRadians(bearing), p = Math.toRadians(lat);
+        double la = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(t));
+        double lo = Math.toRadians(lon) + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(la));
+        return new double[]{Math.toDegrees(la), Math.toDegrees(lo)};
+    }
+
     static String compass(double deg) {
         return POINTS[(int) Math.round(deg / 45.0) % 8];
     }

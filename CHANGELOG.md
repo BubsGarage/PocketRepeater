@@ -1,3 +1,21 @@
+## PocketRepeater 1.8.0
+
+- Ready-made channels (RADIO > Channels > Add ready-made channels): NOAA weather, ham calling, MURS and marine VHF join FRS and GMRS
+  - Take a whole set or tick single channels, and pick the group. Channels already in the radio are skipped, and one button checks
+    all the groups for repeats
+  - Weather and marine are receive only. MURS goes in with transmit on at high power (the FCC's MURS limit is 2 watts: Edit has Low)
+  - Every frequency was checked against its official list: FCC, National Weather Service, Coast Guard and ARRL
+- CHIRP CSV import (RADIO > Channels > Import a CHIRP CSV)
+  - Shows every channel before anything is written. Handles offsets, split, tones, DCS, wide/narrow, power and scan skip
+  - Long names are shortened to 10 characters, and you can change any of them
+  - Channels the radio can't use are listed with the reason, and ones that would transmit outside the ham bands are marked
+  - Writing uses the same backup and read-back check as the channel editor. Repeaters can also be copied to My repeaters
+- Repeater coverage (a repeater's details > Show coverage): shades the area it should reach on the map
+  - Uses the terrain, the earth's curve, the frequency, and both antenna heights. Says when a height is a guess, and warns when the
+    repeater is only placed at its town's center
+  - Works offline with saved terrain and says how much is missing. Shows progress, and you can cancel
+  - An estimate: it doesn't count trees or buildings
+
 ## PocketRepeater 1.7.1
 
 - Updated the credits. Nothing else changed since 1.7.0, which added the repeater map, trip map, line of sight and offline maps

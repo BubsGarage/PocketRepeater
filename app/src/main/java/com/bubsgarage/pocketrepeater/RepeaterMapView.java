@@ -176,6 +176,43 @@ final class RepeaterMapView extends View {
         invalidate();
     }
 
+    private android.graphics.Bitmap shade;
+    private double[] shadeBox, shadeRing;
+
+    /** A see-through picture over the map (coverage). box: its world 0-1 left, top, right, bottom. ring: lat, lon and km of its edge. */
+    void setShade(android.graphics.Bitmap b, double[] box, double[] ring) {
+        shade = b;
+        shadeBox = box;
+        shadeRing = ring;
+        invalidate();
+    }
+
+    private void drawShade(Canvas c) {
+        double[] m = MapMath.world(shadeRing[0], shadeRing[1], 0);
+        double x = sx(m[0] / 256), y = sy(m[1] / 256), r = shadeRing[2] * 1000 / MapMath.metersPerPixel(shadeRing[0], zoom);
+        if (shade != null && shadeBox != null) {
+            RectF to = new RectF((float) (x + (shadeBox[0] - m[0] / 256) * world()), (float) sy(shadeBox[1]),
+                    (float) (x + (shadeBox[2] - m[0] / 256) * world()), (float) sy(shadeBox[3]));
+            c.drawBitmap(shade, null, to, new Paint(Paint.FILTER_BITMAP_FLAG));
+        }
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.5f * dp);
+        p.setColor(theme.color(HrlTheme.SUB));
+        if (r < 20_000) {                       // zoomed far in, the edge is nowhere near the screen
+            Path q = new Path();
+            for (int i = 0; i <= 72; i++) {
+                double[] e = Geo.dest(shadeRing[0], shadeRing[1], i * 5, shadeRing[2]), w = MapMath.world(e[0], e[1], 0);
+                float ex = (float) (x + (w[0] - m[0]) / 256 * world()), ey = (float) sy(w[1] / 256);
+                if (i == 0) q.moveTo(ex, ey);
+                else q.lineTo(ex, ey);
+            }
+            c.drawPath(q, p);
+        }
+        ring(c, (float) x, (float) y, 13 * dp, Color.BLACK, 5);
+        ring(c, (float) x, (float) y, 13 * dp, Color.WHITE, 2);
+    }
+
     void place(double lat, double lon, double z) {
         double[] w = MapMath.world(lat, lon, 0);
         wx = w[0] / 256;
@@ -391,6 +428,7 @@ final class RepeaterMapView extends View {
         for (Pins.Group g : numGroups) keep(taken, sx(g.wx), sy(g.wy) - 16 * dp, 16);
         if (tiles != null) count = MapPaint.draw(c, tiles, theme, bold, wx * world(), wy * world(), zoom, w, h, dp, fetch, taken);
         else count = new MapPaint.Count();
+        if (shadeRing != null) drawShade(c);
         if (rx != null) drawRoute(c);
         for (Pins.Group g : groups) drawGroup(c, g);
         labels(c, w, h);

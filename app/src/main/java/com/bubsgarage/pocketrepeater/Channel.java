@@ -127,19 +127,25 @@ final class Channel {
 
     /** Turns this slot into a plain channel: no tones, scan on. Used for the standard FRS/GMRS channels. */
     void programPlain(String name, long rx, long tx, boolean wideBand, String power) {
-        rxMod = 0;
-        txMod = 0;
+        programFull(name, rx, tx, 0, 0, wideBand, power, true, false, false);
+    }
+
+    /** Turns this slot into a channel with everything given. rxOnly turns transmit off; am is for the aircraft band. */
+    void programFull(String name, long rx, long tx, int txTone, int rxTone, boolean wideBand, String power, boolean inScan,
+                     boolean rxOnly, boolean am) {
+        rxMod = am ? 1 : 0;
+        txMod = am ? 1 : 0;
         rxHz = rx;
         txHz = tx;
-        txSub = 0;
-        rxSub = 0;
+        txSub = txTone;
+        rxSub = rxTone;
         wide = wideBand;
         maxPower = "H".equals(power);
         medPower = "M".equals(power);
-        scan = true;
+        scan = inScan;
         talkAround = false;
         sign = true;
-        txDisable = false;
+        txDisable = rxOnly;
         mute = false;
         fixedFreq = false;
         fixedBandwidth = false;
