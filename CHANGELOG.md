@@ -1,5 +1,6 @@
 ## PocketRepeater 1.8.0
 
+- PocketCommander can show the nearest repeaters and open one of them on the map
 - Your location updates by itself when the app opens, unless you typed one in. "Go to my location" on the map gets a fresh fix
 - PocketCommander's REPEATERS button opens straight on the repeater map
 - Works with PocketCommander, the HRL widget app: it shows when PocketRepeater has the radio, and can free it up

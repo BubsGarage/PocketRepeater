@@ -299,13 +299,45 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void showMap() {
         if (booting) finishBoot();
         if (!screen.equals("map")) openMap(false);
-        findMe(true);
+        long hz = getIntent().getLongExtra("hz", 0);
+        if (hz > 0) showRepeater(hz, 40);
+        else findMe(true);
+    }
+
+    /** Picks the repeater on this frequency nearest to the place in the intent, or to the search location. */
+    private void showRepeater(long hz, int tries) {
+        if (!screen.equals("map")) return;
+        if (listsLoading && tries > 0) {
+            handler.postDelayed(() -> showRepeater(hz, tries - 1), 500);
+            return;
+        }
+        double la = getIntent().getDoubleExtra("lat", hasLoc() ? locLat() : 999), lo = getIntent().getDoubleExtra("lon", hasLoc() ? locLon() : 999);
+        Repeater best = null;
+        double near = Double.MAX_VALUE;
+        for (Repeater r : Repeaters.filtered(true, true, new HashSet<>(Arrays.asList("2M", "1.25M", "70CM", "6M", "10M", "33CM", "OTHER")), false)) {
+            if (Math.abs(r.outHz - hz) > 1000) continue;
+            double d = la > 90 ? 0 : Geo.km(la, lo, r.lat, r.lon);
+            if (d >= near) continue;
+            near = d;
+            best = r;
+        }
+        if (best == null) {
+            showMessage("No repeater listed on " + String.format(Locale.US, "%.3f", hz / 1e6), ALERT);
+            return;
+        }
+        String kind = best.gmrs ? "gmrs" : "ham";
+        if (!mapShow().equals("both") && !mapShow().equals(kind)) setMapShow(kind);
+        mapSel = best;
+        mapView.center(best.lat, best.lon, 15);
+        render(false);
     }
 
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        if (wantsMap(i)) showMap();
+        if (!wantsMap(i)) return;
+        setIntent(i);
+        showMap();
     }
 
     @Override

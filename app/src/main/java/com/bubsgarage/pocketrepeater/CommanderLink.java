@@ -19,7 +19,7 @@ import java.util.TreeSet;
 /**
  * Tells PocketCommander (the HRL widget app) what this app is doing, and takes its commands.
  *
- * This file is the same in every HRL app except for the package line. What this app reports is in CommanderHost.
+ * This file is the same in every HRL app except for the package line and, here, "near". What this app reports is in CommanderHost.
  * Nothing leaves the phone. Only PocketCommander gets an answer: Android checks the caller's package name.
  *
  * Buttons are PendingIntents this app makes itself and hands over, so its services stay private and no other
@@ -67,6 +67,12 @@ public class CommanderLink extends ContentProvider {
         Context c = getContext();
         if (c == null) return new Bundle();
         c = c.getApplicationContext();
+        if ("near".equals(method) && in != null) {
+            Bundle near = new Bundle();
+            near.putInt("link", 1);
+            near.putString("near", CommanderHost.near(c, in.getDouble("lat"), in.getDouble("lon")));
+            return near;
+        }
         String problem = "release".equals(method) ? HOST.release(c) : null;
         Bundle out = status(c);
         out.putString("problem", problem);
