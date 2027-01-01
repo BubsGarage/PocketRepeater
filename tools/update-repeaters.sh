@@ -35,3 +35,17 @@ PY
 
 # GMRS comes from myGMRS: tools/import-mygmrs.py. HearHam's old GMRS state files are no longer used.
 rm -f "$A"/gmrs/california.csv "$A"/gmrs/oregon.csv "$A"/gmrs/washington.csv "$A"/gmrs/idaho.csv
+
+# Winlink access points: Pat's copy of Winlink's gateway status (MIT, github.com/la5nta/pat), cut down to the
+# VHF/UHF packet 1200 channels the app uses.
+echo "Downloading the Winlink gateway list (from the Pat project)..."
+curl -fL --retry 3 -A "PocketRepeater-build" -o "$A/winlink.json.gz.tmp" \
+  "https://raw.githubusercontent.com/la5nta/pat/master/internal/cmsapi/gateway_status.json.gz"
+if python3 tools/filter-winlink.py "$A/winlink.json.gz.tmp" "$A/winlink.json.tmp"; then
+  mv "$A/winlink.json.tmp" "$A/winlink.json"
+  echo "Saved $A/winlink.json."
+else
+  echo "Winlink list looks wrong. Keeping the old file." >&2
+  rm -f "$A/winlink.json.tmp"
+fi
+rm -f "$A/winlink.json.gz.tmp"

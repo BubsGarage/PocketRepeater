@@ -60,4 +60,30 @@ public class WinlinkListTest {
         String s = "# Winlink channel list\nKO6GVH-12 DM13jc 145.050 1200\nKO6GVH-12 DM13jc 145.050 1200\nhello world\n";
         assertEquals(1, WinlinkList.parse(s).size());
     }
+
+    @Test
+    public void gatewayJsonKeepsVhfUhfPacket1200() {
+        String j = "{\"Gateways\":[{\"Callsign\":\"KO6GVH-10\",\"Latitude\":33.1219,\"Longitude\":-117.1542,"
+                + "\"LastStatus\":\"Sun, 06 Dec 2026 17:28:00 UTC\",\"Comments\":\"San Elijo  Hills\",\"GatewayChannels\":["
+                + "{\"Frequency\":145050000,\"SupportedModes\":\"Packet 1200\",\"Gridsquare\":\"DM13jc\",\"OperatingHours\":\"00-23\"},"
+                + "{\"Frequency\":440950000,\"SupportedModes\":\"Packet 9600\",\"Gridsquare\":\"DM13jc\"},"
+                + "{\"Frequency\":7101200,\"SupportedModes\":\"Packet 1200\",\"Gridsquare\":\"DM13jc\"}]},"
+                + "{\"Callsign\":\"W6XYZ-10\",\"LastStatus\":\"Wed, 02 Dec 2026 01:00:00 UTC\",\"GatewayChannels\":["
+                + "{\"Frequency\":144990000,\"SupportedModes\":\"Packet 1200\",\"Gridsquare\":\"DM12\",\"OperatingHours\":\"06-22\"}]},"
+                + "{\"Callsign\":\"N0HF\",\"GatewayChannels\":[{\"Frequency\":14105000,\"SupportedModes\":\"VARA HF\"}]}]}";
+        assertTrue(WinlinkList.isGatewayJson(j));
+        WinlinkList.Gateways g = WinlinkList.parseGateways(j);
+        assertEquals(2, g.list.size());
+        Repeater a = g.list.get(0);
+        assertEquals("W|KO6GVH-10|145050000", a.key());
+        assertEquals("PACKET 1200", a.mode);
+        assertEquals(33.1219, a.lat, 1e-6);
+        assertEquals(Repeater.GOOD, a.where);
+        assertEquals("Grid DM13JC · hours 24h · last status Dec 6 2026 · San Elijo Hills", a.notes);
+        Repeater b = g.list.get(1);
+        assertEquals(Repeater.ROUGH, b.where);                      // no lat/lon: a 4-character grid's middle
+        assertTrue(b.notes.contains("hours 06-22"));
+        assertEquals("Dec 6 2026", WinlinkList.day(g.newest));
+        assertEquals(2, WinlinkList.parseAny(j).size());
+    }
 }

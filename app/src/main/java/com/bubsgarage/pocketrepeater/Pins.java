@@ -12,7 +12,7 @@ final class Pins {
     static final class Pin {
         final Repeater r;
         final double wx, wy;            // position on the world map, 0-1
-        boolean marked, inRadio, sameChannel, dim;
+        boolean marked, inRadio, sameChannel, dim, fav;
         int number;                     // place in the driving order, 0 = none
         TripPlanner.Pick pick;          // trip map only
 

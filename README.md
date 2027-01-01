@@ -31,7 +31,10 @@
 - **Repeater coverage.** Shades the area a repeater should reach on the map, from the terrain, the earth's curve, the frequency and both antenna heights. It says when a height is a guess or a location is only a town center. It's an estimate and doesn't count trees or buildings.
 - **Offline maps.** Save the map and terrain for an area or along a trip, see how much space they use, and delete them. Pins and routes show even with no map at all.
 - **Radar.** The repeaters around you by distance and direction, on the same map or on plain black.
-- **Winlink access points on the map.** Import a Winlink channel list (from winlink.org or Pat) and its gateways show as envelopes beside the repeaters (dots for ham, diamonds for GMRS). Push one to the radio as a simplex channel for packet.
+- **Winlink access points on the map.** Winlink's VHF/UHF packet 1200 gateways show as envelopes beside the repeaters (dots for ham, diamonds for GMRS), from the gateway status list the Pat project keeps. It comes with the app and updates with the ham list. Push one to the radio as a simplex channel for packet.
+- **Favorites.** Star repeaters in the list, on their details or on the map. Show only your favorites at any distance, and mark them all at once to push.
+- **FM satellites.** Ready-made channels for the working FM ham satellites and the ISS, from AMSAT's list, with Doppler steps in pass order and the right tones.
+- **Move to a new phone.** One file with your settings, favorites, My repeaters, names, spots, antenna heights and trip (and radio backups if you want). It shows what's inside and asks before replacing anything.
 - **Trip planner.** Give it where you're starting and where you're going. It picks the repeaters you'll most likely reach along the drive, covering each stretch twice where it can and skipping what's already in the radio. Then it pushes them in driving order. It follows real roads when online and straight lines offline. See the trip on the map with your repeaters numbered in driving order, add or leave out others with a tap, and spot stretches with no coverage.
 - **Channel groups.** Switch the radio between its groups and name them.
 - **Rearrange.** Move channels with on-screen arrows; rename, swap, clear, or drop one of your own repeaters into an empty slot. Only changed channels are written.

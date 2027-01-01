@@ -18,6 +18,7 @@ final class Repeater {
     boolean mine;          // typed in by the user
     boolean winlink;       // a Winlink access point (RMS gateway) from an imported list; mode says how (PACKET 1200, VARA FM)
     String id = "";        // for the user's own repeaters
+    String notes = "";     // Winlink: grid, hours, last status, the sysop's comment
 
     double agl = Double.NaN;   // antenna height above the ground in metres, when the listing's text gives it
     /** How far to trust the location: a GMRS town centre is ROUGH; a point many listings share, or a rounded one, is worth a CHECK. */

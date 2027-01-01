@@ -1,3 +1,31 @@
+## PocketRepeater 1.10.0
+
+- Favorite repeaters
+  - Star one with ☆ in a list, on its details page, or on the map (tap a pin, then ☆ FAV). Favorites get a gold star on the map
+  - FIND > Favorites lists them, and Mark all marks every favorite at once, ready to push to the radio
+  - Favorites only (FIND > Favorites, or the map's MENU) shows just your favorites in REPEATERS and on the map, at any distance
+  - Favorites are kept apart from marks, and they stay when the repeater lists update: if a listing changes, the app finds it
+    again by call sign and frequency
+- FM satellites (RADIO > Channels > Add ready-made channels): two sets, SO-50, AO-123 and the ISS, then RS95S, SO-131, IO-86 and AO-91
+  - From AMSAT's FM Satellite Frequency Summary of Dec 17 2026. Satellites AMSAT lists as failing, unreliable or without a
+    schedule are left out (PO-101, TEVEL2, CAS-3H), and SO-132 too (its uplink is on 10 m)
+  - Five channels per satellite for the Doppler shift, numbered in pass order: 1 as it rises, 5 as it sets. AO-91 steps its
+    70 cm transmit instead
+  - The tones are in the channels (SO-50's 74.4 Hz arming channel too). ISS VOICE (145.800) is receive only
+  - HELP > FM satellites explains how to step through the channels during a pass
+  - The UV-Pro and the ham UV-5R Mini keep a different transmit and receive band in one channel. The GMRS UV-5G Mini can't
+    transmit there, so the sets go in receive only on it
+- Move to a new phone (CONFIG > Move to a new phone)
+  - Saves your settings, marks, favorites, My repeaters, custom names, exact spots, antenna heights, trip and your own Winlink list
+    to one file. It asks whether to put your radio backups in too
+  - Saved maps and terrain are left out: save them again on the new phone
+  - Restoring shows what's in the file first, and asks before replacing anything this phone already has (or keeps yours and
+    adds only what's missing)
+- Winlink access points come with the app now: Winlink's VHF/UHF packet 1200 gateways, from the gateway status list the Pat project keeps
+  - A list comes with the app (Dec 6 2026). CONFIG > Update ham list, or MENU > Winlink list, gets the newest one
+  - Tap one for its grid square, hours, last status and the sysop's comment. Mark it and push it to the radio as a simplex channel
+  - MENU > Winlink list can also add your own list file (Pat's rmslist, or a CSV). MENU > Winlink access points turns them on and off
+
 ## PocketRepeater 1.9.0
 
 - Repeater map: new pin shapes. A dot is a ham repeater, a diamond is a GMRS repeater, an envelope is a Winlink access point.

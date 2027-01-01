@@ -140,7 +140,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private static final int MAX_RESULTS = 200;
     private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI|5R ?MINI|5G ?MINI|5RMINI|MINI-?5|UV-?5R|BAOFENG).*");
 
-    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4, REQ_CHIRP = 5, REQ_WINLINK = 6;
+    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4, REQ_CHIRP = 5, REQ_WINLINK = 6,
+            REQ_MOVE_SAVE = 7, REQ_MOVE_OPEN = 8;
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
     private static final int ST_OK = 0, ST_FAIL = 1, ST_INFO = 2;
@@ -221,6 +222,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         names = getSharedPreferences(PREFS + "_names", MODE_PRIVATE);
         spots = getSharedPreferences(PREFS + "_spots", MODE_PRIVATE);
         ants = getSharedPreferences(PREFS + "_antennas", MODE_PRIVATE);
+        favs = getSharedPreferences(PREFS + "_favorites", MODE_PRIVATE);
         theme = HrlTheme.byName(prefs.getString(KEY_THEME, HrlTheme.DEFAULT));
         crt = prefs.getBoolean(KEY_CRT, false);
         try {
@@ -239,6 +241,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         if (old.length > 0) lastBackup = old[0];
         loadLists();
         loadMine();
+        if (afterRestart != null) {
+            final String m = afterRestart;
+            afterRestart = null;
+            handler.postDelayed(() -> showMessage(m, STN), 900);
+        }
 
         Window win = getWindow();
         win.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
@@ -465,6 +472,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             case "bands": buildBands(rows, imgs); break;
             case "search": buildSearch(rows, imgs); break;
             case "results": buildResults(rows, imgs); break;
+            case "favs": buildFavs(rows, imgs); break;
+            case "move": buildMove(rows, imgs); break;
             case "radar": buildRadar(rows, imgs); break;
             case "trip": buildTrip(rows, imgs); break;
             case "marked": buildMarked(rows, imgs); break;
@@ -704,6 +713,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         fr.add(item(sF, 5, "My repeaters", SEC0, "[" + Repeaters.mine.size() + "]", HOT, c -> go("mine")));
         fr.add(item(sF, 6, "Marked", SEC0, "[" + nMarks + "]", nMarks > 0 ? HOT : DIM, c -> go("marked")));
         fr.add(item(sF, 7, "Push marked to radio", SEC0, nMarks > 0 ? "[" + nMarks + "]" : null, nMarks > 0 ? HOT : DIM, c -> go("push")));
+        int nFav = favs.getAll().size();
+        fr.add(item(sF, 8, "Favorites", SEC0, "[" + (favOnly() ? "★ ONLY " : "") + nFav + "]", nFav > 0 ? HOT : DIM, c -> go("favs")));
         section(rows, sF, 'F', "FIND REPEATERS", fr);
 
         // [C] CONFIG
@@ -716,8 +727,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }));
         cf.add(item(sC, 4, "Update ham list", SEC0, listsLoading ? "[LOADING]" : String.format(Locale.US, "[%,d]", Repeaters.ham.size()),
                 Repeaters.ham.isEmpty() && !listsLoading ? ALERT : SUB, c -> confirm(
-                "Download the latest ham repeater list from HearHam? Needs internet once; everything else works offline. "
-                        + "(The GMRS list comes with app updates.)", this::downloadLists)));
+                "Download the latest ham repeater list from HearHam, and Winlink's access point list? Needs internet once; "
+                        + "everything else works offline. (The GMRS list comes with app updates.)", this::downloadLists)));
         cf.add(item(sC, 5, "Log", SEC0, "[VIEW]", SUB, c -> go("log")));
         String uv = updateVersion();
         cf.add(item(sC, 6, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
@@ -728,6 +739,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             render(false);
         }));
         cf.add(item(sC, 8, "Offline maps", SEC0, dlArea != null ? "[LOADING]" : "[" + savedAreas() + "]", SUB, c -> go("areas")));
+        cf.add(item(sC, 9, "Move to a new phone", SEC0, "[FILE]", SUB, c -> moveMenu()));
         section(rows, sC, 'C', "CONFIG", cf);
 
         // [H] HELP
@@ -735,7 +747,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         hl.add(item(sH, 1, "How it works", SEC0, null, HOT, c -> go("help:how")));
         hl.add(item(sH, 2, "Trip planner", SEC0, null, HOT, c -> go("help:trip")));
         hl.add(item(sH, 3, "Maps & line of sight", SEC0, null, HOT, c -> go("help:maps")));
-        hl.add(item(sH, 4, "About & credits", SEC0, null, HOT, c -> go("help:about")));
+        hl.add(item(sH, 4, "FM satellites", SEC0, null, HOT, c -> go("help:sats")));
+        hl.add(item(sH, 5, "About & credits", SEC0, null, HOT, c -> go("help:about")));
         section(rows, sH, 'H', "HELP", hl);
         rows.add(new TermView.Row());
     }
@@ -2134,7 +2147,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             for (StandardChannels.Ch ch : g.channels) {
                 if (!Fit.rx(radioBands, ch.rxHz, false)) continue;
                 n++;
-                if (!whereIn(ch.rxHz, ch.txHz, setRxOnly(ch), 0, 0).isEmpty()) have++;
+                if (!whereIn(ch.rxHz, ch.txHz, setRxOnly(ch), setRxOnly(ch) ? 0 : ch.txTone, ch.rxTone).isEmpty()) have++;
             }
             boolean built = g.frsGmrs && devInfo != null && devInfo.gmrs;
             String tag = built ? "built in" : n == 0 ? "can't tune" : have == n ? "all in" : have > 0 ? have + "/" + n + " in" : n + " ch";
@@ -2182,13 +2195,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 continue;
             }
             boolean ro = setRxOnly(ch);
-            final String in = whereIn(ch.rxHz, ch.txHz, ro, 0, 0);
+            final String in = whereIn(ch.rxHz, ch.txHz, ro, ro ? 0 : ch.txTone, ch.rxTone);
             boolean on = in.isEmpty() && !setOff.contains(ch.name);
             if (in.isEmpty()) can.add(ch);
             if (on) pick.add(ch);
             TermView.Row r = new TermView.Row().add(on ? "[■] " : in.isEmpty() ? "[ ] " : " =  ", on ? HOT : DIM)
                     .add(pad(ch.name, 11), in.isEmpty() ? HrlTheme.sec(list.size()) : DIM, on).add(Channel.mhz(ch.rxHz) + " ", in.isEmpty() ? SEC0 : DIM, false)
-                    .add(fit(!in.isEmpty() ? in : ro ? "RX only" : ch.txHz != ch.rxHz ? "+5.000" : ch.wide ? "" : "narrow", 11), in.isEmpty() ? SUB : STN, false);
+                    .add(fit(!in.isEmpty() ? in : ro ? "RX only" : ch.txHz - ch.rxHz == 5_000_000L ? "+5.000"
+                            : ch.txHz != ch.rxHz ? "TX " + Channel.mhz(ch.txHz) : ch.wide ? "" : "narrow", 11), in.isEmpty() ? SUB : STN, false);
             r.tap = col -> {
                 if (!in.isEmpty()) showMessage(ch.name + " is already in the radio: " + in, DIM);
                 else if (!setOff.remove(ch.name)) setOff.add(ch.name);
@@ -2247,7 +2261,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             StandardChannels.Ch s = add.get(j);
             Channel ch = draft.get(free.get(j));
             boolean ro = setRxOnly(s);
-            ch.programFull(s.name, s.rxHz, ro ? s.rxHz : s.txHz, 0, 0, s.wide, s.power, true, ro, false);
+            ch.programFull(s.name, s.rxHz, ro ? s.rxHz : s.txHz, ro ? 0 : s.txTone, s.rxTone, s.wide, s.power, true, ro, false);
         }
         added(free, add.size());
     }
@@ -3092,6 +3106,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     // ================================================================ find: results
 
     private void search() {
+        if (favOnly() && !listsLoading) {
+            results = favList();
+            go("results");
+            return;
+        }
         if (!hasLoc()) {
             showMessage("Set a location first", ALERT);
             go("loc");
@@ -3118,17 +3137,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     /** Two rows per repeater; tapping either marks/unmarks it. */
     private void addRepeaterRows(List<TermView.Row> c, Repeater r, Set<String> marks, int i) {
-        boolean on = marks.contains(r.key());
+        boolean on = marks.contains(r.key()), fav = isFav(r);
         TermView.Tap tap = col -> {
             if (col >= COLS - 8) openDetail(r);
             else toggleMark(r);
         };
-        TermView.Row a = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0)
+        TermView.Row a = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0).add(fav ? "★ " : "☆ ", fav ? HOT : DIM, fav)
                 .add(pad(fit(r.call.isEmpty() ? "?" : r.call, 8), 8) + " ", on ? HOT : HrlTheme.sec(i), true)
                 .add(r.freq() + " ", SEC0, false)
                 .add(pad(r.offset(), 7), SUB, false)
-                .add(fit(r.tone(), W - 31), STN, false);
-        a.tap = tap;
+                .add(fit(r.winlink ? r.mode : r.tone(), W - 33), STN, false);
+        a.tap = col -> {                       // the star: favorite; [x]: mark; the rest: mark (row 2's [i]: details)
+            if (col >= 6 && col <= 7) toggleFav(r);
+            else toggleMark(r);
+        };
         a.pressTok = SEC0;
         String where = r.hasLoc() && hasLoc() && !Double.isNaN(r.km) ? dist(r.km) + " " + Geo.compass(r.bearing) : r.mine ? "MINE" : "";
         String extra = !r.fm ? " [" + r.mode + "]" : r.mode.isEmpty() || r.mode.equalsIgnoreCase("FM") ? "" : " [" + r.mode + "]";
@@ -3155,6 +3177,145 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         prefs.edit().putStringSet(KEY_MARKS, m).apply();
         render(false);
         showMessage((added ? "Marked " : "Unmarked ") + r.call + "  ·  " + m.size() + " marked", added ? HOT : DIM);
+    }
+
+    // ------------------------------------------------ favorites
+
+    static final String KEY_FAVONLY = "favOnly";   // the list and map show only favorites, at any distance
+    private int favVersion;
+
+    private boolean favOnly() {
+        return prefs.getBoolean(KEY_FAVONLY, false);
+    }
+
+    private boolean isFav(Repeater r) {
+        return r != null && favs.contains(r.key());
+    }
+
+    private void toggleFav(Repeater r) {
+        boolean added = !isFav(r);
+        if (added) favs.edit().putString(r.key(), Favorites.note(r)).apply();
+        else favs.edit().remove(r.key()).apply();
+        favVersion++;
+        render(false);
+        showMessage((added ? "★ Favorite: " : "Not a favorite: ") + r.call + "  ·  " + favs.getAll().size() + " favorites", added ? HOT : DIM);
+    }
+
+    private List<Repeater> sameKind(String note) {
+        String k = note == null || note.isEmpty() ? "H" : note.substring(0, 1);
+        return k.equals("W") ? Repeaters.winlink : k.equals("G") ? Repeaters.gmrs : k.equals("M") ? Repeaters.mine : Repeaters.ham;
+    }
+
+    /**
+     * After the lists load: finds every favorite again. One whose key changed in an update is saved under its new key,
+     * so it stays a favorite. One that's gone from the lists is kept, in case it comes back.
+     */
+    private void rematchFavs() {
+        SharedPreferences.Editor e = null;
+        for (Map.Entry<String, ?> x : favs.getAll().entrySet()) {
+            String note = String.valueOf(x.getValue());
+            Repeater r = Favorites.find(x.getKey(), note, Repeaters::byKey, sameKind(note));
+            if (r == null || r.key().equals(x.getKey())) continue;
+            if (e == null) e = favs.edit();
+            e.remove(x.getKey()).putString(r.key(), Favorites.note(r));
+            onLog("favorite " + r.call + " found again under its new listing");
+        }
+        if (e != null) e.apply();
+        favVersion++;
+    }
+
+    /** The favorites that are in the lists now, nearest first when there's a location. */
+    private List<Repeater> favList() {
+        List<Repeater> out = new ArrayList<>();
+        for (Map.Entry<String, ?> x : favs.getAll().entrySet()) {
+            Repeater r = Repeaters.byKey(x.getKey());
+            if (r != null) out.add(r);
+        }
+        if (hasLoc()) {
+            for (Repeater r : out) if (r.hasLoc()) {
+                r.km = Geo.km(locLat(), locLon(), r.lat, r.lon);
+                r.bearing = Geo.bearing(locLat(), locLon(), r.lat, r.lon);
+            } else r.km = Double.NaN;
+            Collections.sort(out, (a, b) -> Double.compare(Double.isNaN(a.km) ? 1e9 : a.km, Double.isNaN(b.km) ? 1e9 : b.km));
+        } else Collections.sort(out, (a, b) -> a.call.compareToIgnoreCase(b.call));
+        return out;
+    }
+
+    /** Favorites that aren't in the current lists: their notes. */
+    private List<String> favsMissing() {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, ?> x : favs.getAll().entrySet()) {
+            if (Repeaters.byKey(x.getKey()) == null) out.add(String.valueOf(x.getValue()));
+        }
+        return out;
+    }
+
+    private void setFavOnly(boolean on) {
+        prefs.edit().putBoolean(KEY_FAVONLY, on).apply();
+        favVersion++;
+        if (screen.equals("results") && !listsLoading) {       // redo the list in place
+            if (on) results = favList();
+            else if (hasLoc()) results = Repeaters.search(gmrsMode(), bands(), prefs.getBoolean(KEY_FMONLY, true),
+                    locLat(), locLon(), radiusKm(), MAX_RESULTS);
+        }
+        render(false);
+        showMessage(on ? "Showing favorites only, at any distance" : "Showing all repeaters", HOT);
+    }
+
+    private void markAllFavs() {
+        List<Repeater> l = favList();
+        if (l.isEmpty()) {
+            showMessage("No favorites yet: star some with ☆ first", ALERT);
+            return;
+        }
+        Set<String> m = marks();
+        int before = m.size();
+        for (Repeater r : l) m.add(r.key());
+        prefs.edit().putStringSet(KEY_MARKS, m).apply();
+        render(false);
+        showMessage((m.size() - before) + " favorites marked  ·  " + m.size() + " marked for pushing", HOT);
+    }
+
+    /** FIND > Favorites. */
+    private void buildFavs(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        List<Repeater> l = favList();
+        List<String> gone = favsMissing();
+        pageHeader(rows, imgs, "FAVORITES", l.size() + " starred" + (gone.isEmpty() ? "" : " · " + gone.size() + " not in the lists"));
+        Set<String> m = marks();
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(blank());
+        boolean fo = favOnly();
+        c.add(button("Favorites only: " + (fo ? "ON" : "OFF"), fo ? HOT : SEC0, () -> setFavOnly(!fo)));
+        c.add(button("Mark all " + l.size() + " to push", l.isEmpty() ? DIM : HOT, this::markAllFavs));
+        c.add(button("View on the map", SEC0, () -> {
+            if (!favOnly()) prefs.edit().putBoolean(KEY_FAVONLY, true).apply();
+            favVersion++;
+            openMap(true);
+        }));
+        c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
+        c.add(blank());
+        if (l.isEmpty() && gone.isEmpty()) {
+            para(c, "Star a repeater with ☆ in the list, on its details page or on the map. Favorites stay when the lists "
+                    + "update, and they're not the same as marks: marking is for the next push to the radio.", DIM);
+        } else {
+            c.add(new TermView.Row().add("      CALL     MHZ     OFFSET TONE", DIM).noPress());
+            c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
+            for (int i = 0; i < l.size(); i++) {
+                if (i > 0) c.add(blank());
+                addRepeaterRows(c, l.get(i), m, i);
+            }
+            if (!gone.isEmpty()) {
+                c.add(blank());
+                para(c, "Not in the current lists (kept in case they come back):", ALERT);
+                for (String n : gone) {
+                    c.add(new TermView.Row().add("    " + fit(Favorites.call(n) + "  " + Channel.mhz(Favorites.hz(n)), W - 4), DIM, false).noPress());
+                }
+            }
+        }
+        c.add(blank());
+        para(c, "Favorites only shows just these in REPEATERS and on the map, however far away. Turn it off to search again.", DIM);
+        c.add(blank());
+        frame(rows, c);
     }
 
     /** The name this repeater gets on the radio: the user's pick, or the callsign. */
@@ -3227,11 +3388,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void buildResults(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        pageHeader(rows, imgs, gmrsMode() ? "GMRS REPEATERS" : "REPEATERS",
-                results.size() + " within " + radiusText().toLowerCase(Locale.US) + " of " + locLabel());
+        boolean fo = favOnly();
+        pageHeader(rows, imgs, fo ? "FAVORITES ONLY" : gmrsMode() ? "GMRS REPEATERS" : "REPEATERS",
+                fo ? results.size() + " favorites, any distance" : results.size() + " within " + radiusText().toLowerCase(Locale.US) + " of " + locLabel());
         Set<String> m = marks();
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
+        if (fo) c.add(button("★ Favorites only is ON: show all", HOT, () -> setFavOnly(false)));
         c.add(new TermView.Row().add(pad("SEARCH", 10), SEC0).add(fit(bandsText() + "  ·  " + radiusText()
                 + (prefs.getBoolean(KEY_FMONLY, true) ? "  ·  FM ONLY" : ""), W - 10), SUB).noPress());
         c.add(new TermView.Row().add(pad("MARKED", 10), SEC0).add(m.size() + " (tap = mark, [i] = info)", m.size() > 0 ? HOT : DIM).noPress());
@@ -3253,7 +3416,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(button("View on the radar", SEC0, () -> go("radar")));
             c.add(button("Push marked to radio (" + m.size() + ")", m.isEmpty() ? DIM : HOT, () -> go("push")));
             c.add(blank());
-            c.add(new TermView.Row().add("    CALL     MHZ     OFFSET TONE", DIM).noPress());
+            c.add(new TermView.Row().add("      CALL     MHZ     OFFSET TONE", DIM).noPress());
             c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
             for (int i = 0; i < results.size(); i++) {
                 if (i > 0) c.add(blank());          // breathing room between repeaters
@@ -3263,6 +3426,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 c.add(blank());
                 para(c, "Showing the nearest " + MAX_RESULTS + ". Shrink the radius to see fewer.", DIM);
             }
+        } else if (fo) {
+            para(c, "No favorites yet. Turn Favorites only off, then star repeaters with ☆ (in the list, details or map).", DIM);
         } else if (Repeaters.ham.isEmpty() && Repeaters.gmrs.isEmpty()) {
             para(c, "No repeater list loaded. Use CONFIG > Update ham list once while you have internet.", ALERT);
         } else if (gmrsMode() && Repeaters.gmrs.isEmpty()) {
@@ -3592,15 +3757,17 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             pinRows(bot, mapSel);
             boolean on = marks().contains(mapSel.key());
             final Repeater r = mapSel;
+            boolean fv = isFav(r);
             tabs(bot, new Tab(on ? "UNMARK" : "MARK", on ? SEC0 : HOT, false, () -> toggleMark(r)),
                     new Tab("DETAILS", HOT, false, () -> openDetail(r)),
-                    new Tab("LINE OF SIGHT", HOT, false, () -> openSight(r)));
+                    new Tab("SIGHT", HOT, false, () -> openSight(r)),
+                    new Tab(fv ? "★ FAV" : "☆ FAV", fv ? HOT : SEC0, fv, () -> toggleFav(r)));
         } else {
             TermView.Row lg = new TermView.Row().add(" ● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB)
                     .addRgb("◆ GMRS ", RadarDraw.gmrsColor(theme));
             if (mapWinlink() && !Repeaters.winlink.isEmpty()) lg.addRgb("✉ WINLINK", RadarDraw.winlinkColor(theme));
             bot.add(lg.noPress());
-            bot.add(new TermView.Row().add(" ○ marked  □ in radio  ┌ same channel", DIM, false).noPress());
+            bot.add(new TermView.Row().add(" ○ marked  □ in radio  ┌ same ch  ★ favorite", DIM, false).noPress());
             bot.add(new TermView.Row().add(" " + fit(hintShown = mapHint(), COLS - 2), SUB, false).noPress());
         }
     }
@@ -3609,6 +3776,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private String mapHint() {
         if (listsLoading) return "Loading the repeater lists...";
+        if (favOnly()) return pinCount == 0 ? "Favorites only: none yet. MENU to show all." : "Favorites only, any distance. MENU to show all.";
         if (pinCount == 0) return "No pins: pick a band, or turn FM only off";
         if (prefs.getBoolean(KEY_RADAR_MAP, true)) {
             MapPaint.Count c = mapView.tileCount();
@@ -3638,7 +3806,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         menuDialog("MAP", null, new String[]{"Go to my location", "Radar view", "Save this area for offline", "Offline maps",
                 "Map underneath: " + (map ? "ON" : "OFF"), "FM only: " + (fm ? "ON" : "OFF"), "Search location",
                 nw == 0 ? "Winlink access points: import a list…" : "Winlink access points: " + (mapWinlink() ? "ON" : "OFF") + " (" + nw + ")",
-                "Winlink list…"}, -1, "CLOSE", w -> {
+                "Winlink list…", "Favorites only: " + (favOnly() ? "ON" : "OFF")}, -1, "CLOSE", w -> {
             switch (w) {
                 case 0:
                     findMe(true);
@@ -3656,53 +3824,332 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     }
                     break;
                 case 8: winlinkMenu(); break;
+                case 9: setFavOnly(!favOnly()); break;
                 default: go("loc");
+            }
+        });
+    }
+
+    // ------------------------------------------------ move to a new phone
+
+    private static volatile String afterRestart;      // a message for after the restore restarts the app
+    private boolean moveWithBackups;
+    private PhoneMove.Contents moveFile;
+    private String moveName = "";
+    private boolean moveBackups = true;
+
+    private void moveMenu() {
+        menuDialog("MOVE TO A NEW PHONE", "One file with your settings, favorites, My repeaters, custom names, exact spots, "
+                        + "antenna heights and trip. Save it here, copy it to the new phone (Drive, email, a cable), and restore "
+                        + "it there. Saved maps and terrain aren't in it: save them again on the new phone.",
+                new String[]{"Save everything to a file…", "Restore from a file…"}, -1, "CLOSE", w -> {
+                    if (w == 0) {
+                        int nb = Backup.list(this).length;
+                        if (nb == 0) startMoveSave(false);
+                        else menuDialog("RADIO BACKUPS", "Put your " + nb + " radio backup" + (nb == 1 ? "" : "s")
+                                        + " in the file too? They make it bigger, but the new phone can restore your radio.",
+                                new String[]{"Yes, include " + (nb == 1 ? "it" : "all " + nb), "No, leave them out"}, -1, "CANCEL",
+                                b -> startMoveSave(b == 0));
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("*/*");
+                        try {
+                            startActivityForResult(i, REQ_MOVE_OPEN);
+                        } catch (Exception e) {
+                            showMessage("This phone has no file picker", ALERT);
+                        }
+                    }
+                });
+    }
+
+    private void startMoveSave(boolean backups) {
+        moveWithBackups = backups;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, "PocketRepeater-settings-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".json");
+        try {
+            startActivityForResult(i, REQ_MOVE_SAVE);
+        } catch (Exception e) {
+            showMessage("This phone has no file picker", ALERT);
+        }
+    }
+
+    private void saveMoveFile(Uri uri) {
+        final boolean b = moveWithBackups;
+        showMessage("Saving...", HOT);
+        loader.execute(() -> {
+            String msg;
+            int tok = STN;
+            try {
+                String text = PhoneMove.build(this, b, versionName());
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new IOException("can't write there");
+                    out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                PhoneMove.Contents c = PhoneMove.read(text);
+                msg = "Saved: " + c.favorites + " favorites, " + c.mine + " of My repeaters, " + c.names + " names"
+                        + (b ? ", " + c.backups + " backups" : "") + ". Restore it on the new phone.";
+            } catch (Exception e) {
+                msg = "Couldn't save: " + e.getMessage();
+                tok = ALERT;
+            }
+            final String m = msg;
+            final int t = tok;
+            runOnUiThread(() -> showMessage(m, t));
+        });
+    }
+
+    private void openMoveFile(Uri uri) {
+        loader.execute(() -> {
+            String err = null;
+            PhoneMove.Contents c = null;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("can't open it");
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int k;
+                while ((k = in.read(buf)) > 0) {
+                    b.write(buf, 0, k);
+                    if (b.size() > 60_000_000) throw new IOException("the file is too big to be a settings file");
+                }
+                c = PhoneMove.read(b.toString("UTF-8"));
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            String name = "";
+            try (android.database.Cursor q = getContentResolver().query(uri, null, null, null, null)) {
+                if (q != null && q.moveToFirst()) {
+                    int ix = q.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (ix >= 0) name = q.getString(ix);
+                }
+            } catch (Exception ignored) {
+            }
+            final PhoneMove.Contents got = c;
+            final String e = err, n = name == null ? "" : name;
+            runOnUiThread(() -> {
+                if (got == null) {
+                    showMessage("That isn't a PocketRepeater settings file" + (e == null ? "" : ": " + e), ALERT);
+                    return;
+                }
+                moveFile = got;
+                moveName = n;
+                moveBackups = true;
+                go("move");
+            });
+        });
+    }
+
+    /** What's in the picked settings file, before anything changes. */
+    private void buildMove(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        PhoneMove.Contents c = moveFile;
+        pageHeader(rows, imgs, "RESTORE SETTINGS", c == null ? "No file open" : fit(moveName.isEmpty() ? "settings file" : moveName, 40));
+        List<TermView.Row> l = new ArrayList<>();
+        l.add(blank());
+        if (c == null) {
+            para(l, "Open a settings file: CONFIG > Move to a new phone > Restore from a file.", DIM);
+            l.add(blank());
+            frame(rows, l);
+            return;
+        }
+        l.add(new TermView.Row().add(pad("MADE", 10), SEC0).add(fit(c.created + (c.appVersion.isEmpty() ? "" : "  ·  v" + c.appVersion), W - 10), SUB).noPress());
+        l.add(blank());
+        para(l, "IN THE FILE:", HOT);
+        for (String s : c.lines()) l.add(new TermView.Row().add("  · " + fit(s, W - 4), SEC0, false).noPress());
+        l.add(blank());
+        if (c.backups > 0) {
+            l.add(button("Radio backups: " + (moveBackups ? "RESTORE THEM" : "LEAVE THEM OUT"), moveBackups ? HOT : SEC0, () -> {
+                moveBackups = !moveBackups;
+                render(false);
+            }));
+            l.add(blank());
+        }
+        List<String> lose = PhoneMove.wouldReplace(this, c);
+        lose.remove("the settings");
+        if (!lose.isEmpty()) {
+            para(l, "This phone already has " + String.join(", ", lose) + ". You'll be asked before any of it is replaced.", ALERT);
+            l.add(blank());
+        }
+        l.add(button("RESTORE THIS", HOT, this::restoreMove));
+        l.add(button("Cancel", SEC0, () -> {
+            moveFile = null;
+            onBackPressed();
+        }));
+        l.add(blank());
+        para(l, "Saved maps and terrain aren't in the file. After restoring, the app starts again with what you restored.", DIM);
+        l.add(blank());
+        frame(rows, l);
+    }
+
+    private void restoreMove() {
+        final PhoneMove.Contents c = moveFile;
+        if (c == null) return;
+        if (busy != null) {
+            showMessage("Busy: " + busy + ". Try again when it's done.", ALERT);
+            return;
+        }
+        List<String> lose = PhoneMove.wouldReplace(this, c);
+        lose.remove("the settings");
+        if (lose.isEmpty()) {
+            confirm("Restore the file's settings over this phone's settings (theme, units, search, marks)?", () -> doRestore(c, true));
+            return;
+        }
+        menuDialog("REPLACE WHAT'S HERE?", "This phone already has " + String.join(", ", lose)
+                        + ". Replace them with the file's, or keep them and add only what the phone doesn't have?",
+                new String[]{"Replace with the file's", "Keep mine, add what's missing"}, -1, "CANCEL",
+                w -> doRestore(c, w == 0));
+    }
+
+    private void doRestore(PhoneMove.Contents c, boolean replace) {
+        final boolean b = moveBackups;
+        showMessage("Restoring...", HOT);
+        loader.execute(() -> {
+            try {
+                String sum = PhoneMove.apply(this, c, replace, b);
+                onLog("restored settings file (" + (replace ? "replace" : "add") + "): " + sum);
+                afterRestart = "Restored: " + sum;
+                runOnUiThread(() -> {
+                    moveFile = null;
+                    recreate();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> showMessage("Restore failed: " + e.getMessage(), ALERT));
             }
         });
     }
 
     // ------------------------------------------------ Winlink access points
 
-    static final String KEY_MAP_WINLINK = "mapWinlink";   // show the imported Winlink access points on the map
-    private static final String WINLINK_FILE = "winlink.txt";
+    static final String KEY_MAP_WINLINK = "mapWinlink";   // show the Winlink access points on the map
+    private static final String WINLINK_FILE = "winlink.txt";          // a list the user imported
+    private static final String WINLINK_GW = "winlink-gateways.json"; // the gateway snapshot, downloaded
+    /** Pat's copy of Winlink's gateway status (MIT, la5nta/pat), updated by its maintainers now and then. */
+    static final String WINLINK_URL = "https://raw.githubusercontent.com/la5nta/pat/master/internal/cmsapi/gateway_status.json.gz";
+    private volatile String winlinkFrom = "";   // "Dec 6 2026 list" etc, for CONFIG and the Winlink menu
+    private volatile int winlinkImported;
 
     private boolean mapWinlink() {
         return prefs.getBoolean(KEY_MAP_WINLINK, true);
     }
 
-    /** Reads the saved Winlink list (the file the user imported), if there is one. */
+    private static String readText(InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int k;
+        while ((k = in.read(buf)) > 0) b.write(buf, 0, k);
+        return b.toString("UTF-8");
+    }
+
+    /**
+     * The Winlink access points: the gateway snapshot (the downloaded one when it's newer than the built-in one),
+     * plus any list the user imported. Runs on the loader thread.
+     */
     private void loadWinlink() {
+        WinlinkList.Gateways gw = new WinlinkList.Gateways(new ArrayList<>(), 0);
+        try (InputStream in = getAssets().open("winlink.json")) {
+            gw = WinlinkList.parseGateways(readText(in));
+        } catch (Exception e) {
+            onLog("built-in winlink list: " + e);
+        }
+        File dl = new File(getFilesDir(), WINLINK_GW);
+        if (dl.exists()) {
+            try (InputStream in = new FileInputStream(dl)) {
+                WinlinkList.Gateways d = WinlinkList.parseGateways(readText(in));
+                if (d.list.size() >= 100 && d.newest >= gw.newest) gw = d;
+            } catch (Exception e) {
+                onLog("winlink download: " + e);
+            }
+        }
+        List<Repeater> l = new ArrayList<>(gw.list);
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Repeater r : l) have.add(r.key());
+        int added = 0;
         File f = new File(getFilesDir(), WINLINK_FILE);
-        List<Repeater> l = new ArrayList<>();
         if (f.exists()) {
-            try {
-                l = WinlinkList.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            try (InputStream in = new FileInputStream(f)) {
+                for (Repeater r : WinlinkList.parseAny(readText(in))) if (have.add(r.key())) {
+                    l.add(r);
+                    added++;
+                }
             } catch (Exception e) {
                 onLog("winlink list: " + e);
             }
         }
+        winlinkImported = f.exists() ? added : 0;
+        winlinkFrom = gw.newest > 0 ? WinlinkList.day(gw.newest) : "";
         synchronized (Repeaters.winlink) {
             Repeaters.winlink.clear();
             Repeaters.winlink.addAll(l);
         }
-        if (!l.isEmpty()) onLog("winlink: " + l.size() + " access points");
+        onLog("winlink: " + gw.list.size() + " access points" + (winlinkFrom.isEmpty() ? "" : " (status " + winlinkFrom + ")")
+                + (added > 0 ? " + " + added + " imported" : ""));
+    }
+
+    /** Downloads Pat's gateway snapshot; keeps it only when it's sound and no older than what the app has. Loader thread. */
+    private String downloadWinlink() {
+        try {
+            File gz = new File(getFilesDir(), WINLINK_GW + ".gz.tmp");
+            fetch(WINLINK_URL, gz);
+            String text;
+            try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(gz))) {
+                text = readText(in);
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                gz.delete();
+            }
+            WinlinkList.Gateways d = WinlinkList.parseGateways(text);
+            if (d.list.size() < 100) return "Winlink download looked wrong (" + d.list.size() + "). Kept the old list.";
+            long now = 0;
+            try (InputStream in = getAssets().open("winlink.json")) {
+                now = WinlinkList.parseGateways(readText(in)).newest;
+            } catch (Exception ignored) {
+            }
+            if (d.newest < now) return "Winlink: the built-in list is already newer (" + WinlinkList.day(now) + ")";
+            try (OutputStream out = new FileOutputStream(new File(getFilesDir(), WINLINK_GW))) {
+                out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return String.format(Locale.US, "Winlink: %,d access points, status %s", d.list.size(), WinlinkList.day(d.newest));
+        } catch (Exception e) {
+            onLog("winlink download: " + e);
+            return "Winlink download failed: " + e.getMessage();
+        }
     }
 
     private void winlinkMenu() {
         int n = Repeaters.winlink.size();
-        String info = "PocketRepeater doesn't fetch Winlink's list by itself yet. Download a channel list from winlink.org "
-                + "(RMS Channels > Gateway Channels), or save Pat's \"rmslist\", then import the file here. Each line needs the "
-                + "call sign, grid square and frequency. It stays on the phone and works offline.";
-        String[] opts = n == 0 ? new String[]{"Import a list file…"} : new String[]{"Import a new list file…", "Remove the Winlink list (" + n + ")"};
-        menuDialog("WINLINK ACCESS POINTS", info, opts, -1, "CLOSE", w -> {
-            if (w == 0) openWinlinkFile();
-            else confirm("Remove the " + n + " Winlink access points from the map? Marks on them are kept until you unmark them.", () -> {
+        String info = "Winlink's VHF/UHF packet 1200 access points, from the gateway status list the Pat project keeps "
+                + "(Winlink data). " + (winlinkFrom.isEmpty() ? "" : "This list: status of " + winlinkFrom + ". ")
+                + "CONFIG > Update ham list also gets the newest one. You can add your own list file too "
+                + "(Pat's \"rmslist\", or a CSV with call sign, grid square and frequency). It all stays on the phone.";
+        List<String> o = new ArrayList<>();
+        o.add("Get the newest list now");
+        o.add(winlinkImported > 0 ? "Import a different list file…" : "Add my own list file…");
+        if (new File(getFilesDir(), WINLINK_FILE).exists()) o.add("Remove my imported list (" + winlinkImported + ")");
+        menuDialog("WINLINK ACCESS POINTS (" + n + ")", info, o.toArray(new String[0]), -1, "CLOSE", w -> {
+            if (w == 0) {
+                showMessage("Downloading the Winlink list...", HOT);
+                loader.execute(() -> {
+                    String m = downloadWinlink();
+                    loadWinlink();
+                    runOnUiThread(() -> {
+                        pinsFor = "";
+                        render(false);
+                        showMessage(m, m.contains("failed") || m.contains("wrong") ? ALERT : STN);
+                    });
+                });
+            } else if (w == 1) openWinlinkFile();
+            else confirm("Remove the " + winlinkImported + " access points from your own list? Winlink's list stays.", () -> {
                 //noinspection ResultOfMethodCallIgnored
                 new File(getFilesDir(), WINLINK_FILE).delete();
-                loadWinlink();
-                pinsFor = "";
-                render(false);
-                showMessage("Winlink list removed", DIM);
+                loader.execute(() -> {
+                    loadWinlink();
+                    runOnUiThread(() -> {
+                        pinsFor = "";
+                        render(false);
+                        showMessage("Your imported list is removed", DIM);
+                    });
+                });
             });
         });
     }
@@ -3732,7 +4179,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     if (b.size() > 4_000_000) throw new java.io.IOException("the file is too big for a channel list");
                 }
                 String text = b.toString("UTF-8");
-                List<Repeater> l = WinlinkList.parse(text);
+                List<Repeater> l = WinlinkList.parseAny(text);
                 if (l.isEmpty()) {
                     msg = "No access points found. Each line needs a call sign (like W6ABC-10), a grid square and a frequency.";
                     tok = ALERT;
@@ -3742,7 +4189,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     }
                     loadWinlink();
                     prefs.edit().putBoolean(KEY_MAP_WINLINK, true).apply();
-                    msg = l.size() + " Winlink access point" + (l.size() == 1 ? "" : "s") + " added to the map";
+                    msg = l.size() + " access point" + (l.size() == 1 ? "" : "s") + " read" + (winlinkImported < l.size()
+                            ? ", " + winlinkImported + " new to the map (the rest are in Winlink's list)" : " and added to the map");
                 }
             } catch (Exception e) {
                 msg = "Import failed: " + e.getMessage();
@@ -3793,14 +4241,22 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<Channel> radio = radioChannels();
         StringBuilder sig = new StringBuilder(show).append(new java.util.TreeSet<>(bs)).append(fm).append(m.hashCode()).append(listsLoading)
                 .append(Repeaters.ham.size()).append('/').append(Repeaters.gmrs.size()).append('/').append(Repeaters.mine.size())
-                .append(spotVersion).append(listVersion).append(naming()).append(mapWinlink()).append(Repeaters.winlink.size());
+                .append(spotVersion).append(listVersion).append(naming()).append(mapWinlink()).append(Repeaters.winlink.size())
+                .append(favOnly()).append(favVersion);
         for (Channel ch : radio) sig.append(ch.id).append(ch.rxHz).append(ch.txHz).append(ch.txSub).append(ch.name());
         if (sig.toString().equals(pinsFor)) return;
         pinsFor = sig.toString();
         List<Pins.Pin> out = new ArrayList<>();
-        for (Repeater r : Repeaters.filtered(!show.equals("gmrs"), !show.equals("ham"), bs, fm)) {
+        boolean fo = favOnly();
+        List<Repeater> base;
+        if (fo) {
+            base = new ArrayList<>();
+            for (Repeater r : favList()) if (r.hasLoc() && !r.winlink) base.add(r);
+        } else base = Repeaters.filtered(!show.equals("gmrs"), !show.equals("ham"), bs, fm);
+        for (Repeater r : base) {
             Pins.Pin p = new Pins.Pin(r);
             p.marked = !m.isEmpty() && m.contains(r.key());
+            p.fav = isFav(r);
             for (Channel ch : radio) {
                 if (Math.abs(ch.rxHz - r.outHz) >= 500 || TripPlanner.inRadio(Collections.singletonList(ch), r) == null) continue;
                 p.sameChannel = true;
@@ -3808,10 +4264,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             }
             out.add(p);
         }
-        if (mapWinlink()) synchronized (Repeaters.winlink) {
+        if (mapWinlink() || fo) synchronized (Repeaters.winlink) {
             for (Repeater r : Repeaters.winlink) {
+                if (fo && !isFav(r)) continue;
                 Pins.Pin p = new Pins.Pin(r);
                 p.marked = !m.isEmpty() && m.contains(r.key());
+                p.fav = isFav(r);
                 for (Channel ch : radio) {
                     if (Math.abs(ch.rxHz - r.outHz) >= 500 || Math.abs(ch.txHz - ch.rxHz) >= 500) continue;
                     p.sameChannel = true;
@@ -3863,6 +4321,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private Repeater det;
     private SharedPreferences spots, ants;              // exact spots and antenna heights the user set
+    private SharedPreferences favs;                     // favorite repeater key -> Favorites.note
     private int spotVersion;
     private volatile int listVersion;
 
@@ -3899,14 +4358,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         if (r.hasLoc()) detRow(c, "SPOT", String.format(Locale.US, "%.4f, %.4f  %s", r.lat, r.lon, Geo.grid(r.lat, r.lon)), SUB);
         if (r.spot) detRow(c, "", "Set by you", HOT);
-        else if (r.where == Repeater.ROUGH) detRow(c, "", "Rough: this is its town's center, not the repeater", ALERT);
+        else if (r.where == Repeater.ROUGH) detRow(c, "", r.winlink ? "Rough: the middle of its grid square" : "Rough: this is its town's center, not the repeater", ALERT);
         else if (r.where == Repeater.CHECK) detRow(c, "", "Check it: several listings share this exact point, or it's rounded", ALERT);
         detRow(c, "ANTENNA", antText(r), SUB);
         String radio = radioText(r);
         detRow(c, "RADIO", !radio.isEmpty() ? radio : channels.isEmpty() ? "not read yet" : "not in this group", !radio.isEmpty() ? STN : DIM);
         c.add(blank());
+        if (!r.notes.isEmpty()) {
+            c.add(blank());
+            para(c, r.notes, SUB);
+        }
+        c.add(blank());
         boolean on = marks().contains(r.key());
         c.add(button(on ? "Unmark this repeater" : "Mark this repeater", on ? SEC0 : HOT, () -> toggleMark(r)));
+        c.add(button(isFav(r) ? "★ Favorite: tap to unstar" : "☆ Make it a favorite", isFav(r) ? HOT : SEC0, () -> toggleFav(r)));
         if (r.hasLoc()) {
             c.add(button("Check line of sight", HOT, () -> openSight(r)));
             c.add(button("Show coverage", HOT, () -> openCover(r)));
@@ -6008,6 +6473,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 }
                 loadWinlink();
                 Repeaters.applySpots(spots.getAll());
+                rematchFavs();
                 loadTrip();
                 onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
                         + Repeaters.gmrs.size() + " GMRS (" + Repeaters.gmrsSkipped + " skipped)");
@@ -6053,8 +6519,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 result = "Download failed: " + e.getMessage();
                 onLog(result);
             }
+            String wl = downloadWinlink();
             listsLoading = false;
-            showMessage(result, result.startsWith("Download") ? ALERT : STN);
+            showMessage(result + " · " + wl, result.startsWith("Download") || wl.contains("failed") ? ALERT : STN);
             loadLists();
         });
     }
@@ -6557,18 +7024,26 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- MOVE: drag, pinch, double-tap, or use + and -. The third button goes back to your location.",
                         "- HAM, GMRS, BOTH pick what to show. A number is a group: tap it to spread it out, or to get a list if they share one spot.",
-                        "- SHAPES: a dot is a ham repeater, a diamond is a GMRS repeater, an envelope is a Winlink access point.",
+                        "- SHAPES: a dot is a ham repeater, a diamond is a GMRS repeater, an envelope is a Winlink access point. A gold star: a favorite.",
                         "- PINS: the color is the band (Winlink has its own color). A ring means marked. A white square means it's in the radio. Square corners mean a channel in the radio has the same frequencies and tone, but another name.",
                         "- A hollow pin is only placed at its town's center. All myGMRS repeaters are.",
                         "- Tap a pin for its details, to mark it, or to check line of sight.",
                         "",
                         "# WINLINK ACCESS POINTS",
-                        "Winlink's gateways (RMS) can show on the map too, from a list you download: MENU > Winlink list.",
-                        "- Get a channel list from winlink.org (RMS Channels > Gateway Channels), or save Pat's rmslist, then import the file. "
-                                + "Each line needs the call sign, grid square and frequency; the mode (Packet 1200, VARA FM...) is shown when it's there.",
-                        "- The list stays on the phone and works offline. Import a fresh one now and then: gateways come and go.",
+                        "The envelopes are Winlink's VHF/UHF packet 1200 gateways (RMS), the ones a handheld and PocketPacket can use.",
+                        "- They come from the Winlink gateway status list that the Pat project keeps on GitHub. One comes with the app; "
+                                + "CONFIG > Update ham list, or MENU > Winlink list > Get the newest list, downloads a newer one when there is one.",
+                        "- MENU > Winlink list shows the date of the list. Gateways come and go, so a listed one may be off the air.",
+                        "- DETAILS shows its grid square, hours, when it last reported in, and the sysop's comment.",
                         "- Mark one and push it like a repeater: it goes in as a simplex channel named with its call sign, ready for PocketPacket.",
+                        "- Your own list: MENU > Winlink list > Add my own list file (Pat's rmslist, or a CSV with call sign, grid and frequency). It adds to Winlink's.",
                         "- MENU > Winlink access points turns them on and off.",
+                        "",
+                        "# FAVORITES",
+                        "- ★ on a pin is a favorite. Tap a pin, then ☆ FAV, to star it. In a list, tap the ☆ beside the call sign; on DETAILS, Make it a favorite.",
+                        "- MENU > Favorites only shows just your favorites on the map and in REPEATERS, however far away. FIND > Favorites lists them all.",
+                        "- Favorites aren't marks. FIND > Favorites > Mark all marks them in one go, ready to push.",
+                        "- They stay when the lists update. If a listing changes (a town renamed, say), the app finds it again by call sign and frequency.",
                         "",
                         "# LINE OF SIGHT",
                         "Shows whether the ground blocks the path between you and a repeater.",
@@ -6599,6 +7074,34 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. " + MapSource.TERRAIN_CREDIT + ".",
                 };
+            case "sats":
+                return new String[]{
+                        "# FM SATELLITES",
+                        "RADIO > Channels > Add ready-made channels > FM satellites & ISS. From AMSAT's FM Satellite Frequency "
+                                + "Summary of " + StandardChannels.SAT_LIST_DATE + " (amsat.org). Satellites AMSAT lists as failing, unreliable "
+                                + "or without a schedule are left out. Check status.amsat.org before a pass: satellites change.",
+                        "",
+                        "- A pass lasts about 10 minutes. Use a pass app (Heavens-Above, AmsatDroid, Look4Sat) to know when and where to look.",
+                        "- Each satellite has 5 channels: SO50 1 to SO50 5. They receive on 70 cm a little off the listed frequency, "
+                                + "because the satellite is moving: higher while it comes toward you, lower as it goes away (Doppler).",
+                        "1. Start on 1 when it rises.",
+                        "2. Step to the next channel when the voices get scratchy or drop out: about 2 as it climbs, 3 near the top of the pass, "
+                                + "4 as it goes down, 5 as it sets.",
+                        "3. Only step forward. A high pass moves through them faster; a low one may only need 2 to 4.",
+                        "- AO-91 is the other way round: it receives you on 70 cm, so its channels change what you transmit. Step the same way. "
+                                + "AMSAT lists it for daylight passes only (its battery).",
+                        "- SO-50: key up on SO50 ARM for 2 seconds (74.4 tone) to turn it on, then use SO50 1-5 with 67.0.",
+                        "- ISS VOICE is receive only: school contacts and SSTV events.",
+                        "- Tones are in the channels. 2 m transmit doesn't need steps: the shift there is small.",
+                        "- Listen first. Keep it short: call sign and grid square. Don't call over others.",
+                        "- A handheld works with a small beam (an Arrow-type yagi) better than its own antenna. Point it, and turn it to get the signal back.",
+                        "- Your radio can't listen while it transmits, so you won't hear yourself. Earphones help.",
+                        "",
+                        "# RADIOS",
+                        "- UV-Pro and the ham UV-5R Mini store a different receive and transmit band in one channel, so these work as they are.",
+                        "- The GMRS UV-5G Mini can only transmit on GMRS: the set goes in receive only there, so you can listen but not talk.",
+                        "! Transmitting to satellites needs a ham license (Technician or higher).",
+                };
             case "about":
                 return new String[]{
                         "# ABOUT",
@@ -6608,7 +7111,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- Ham repeater data from HearHam.com, which offers its list free for apps. GMRS repeater data from myGMRS.com, used with permission. Fix listings at the source.",
                         "- Maps: OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors (ODbL). Place names and routes: Nominatim and OSRM.",
                         "- " + MapSource.TERRAIN_CREDIT + ". Served as AWS Terrain Tiles.",
-                        "- Ready-made channels checked against the FCC (47 CFR 95), the National Weather Service, the U.S. Coast Guard Navigation Center and ARRL's band plan.",
+                        "- Ready-made channels checked against the FCC (47 CFR 95), the National Weather Service, the U.S. Coast Guard Navigation Center and ARRL's band plan. FM satellites from AMSAT's frequency summary.",
+                        "- Winlink access points: Winlink gateway status data, from the copy the Pat project (la5nta/pat, MIT) keeps on GitHub.",
                         "- CHIRP files are read from CHIRP's published description of their columns (chirpmyradio.com). No CHIRP code is included.",
                         "- Line of sight and coverage use published radio math: ITU-R P.530 and P.526.",
                         "- Not affiliated with BTECH, Benshi, Vero, Radioddity or CHIRP.",
@@ -6636,7 +7140,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- GROUPS: RADIO > Channel groups switches the radio between its 6 groups and names them (10 characters). Pick the group before pushing.",
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- NAMES: on the Push page, Names picks callsign, AUTO (town + band, like ESCNDDO 2M or SMARCOS 70) or no name. A name you type for a repeater always wins.",
-                        "- READY-MADE: RADIO > Channels > Add ready-made channels has NOAA weather, ham calling, MURS, marine and FRS/GMRS. Take a whole set or tick single channels. They go in the first empty slots of the group you pick; ones already in the radio are skipped.",
+                        "- READY-MADE: RADIO > Channels > Add ready-made channels has NOAA weather, ham calling, MURS, marine, FRS/GMRS and FM satellites. Take a whole set or tick single channels. They go in the first empty slots of the group you pick; ones already in the radio are skipped.",
                         "- Weather and marine are receive only. MURS goes in with transmit on at high power; the FCC's MURS limit is 2 watts, so set Low with Edit to stay under it.",
                         "- CHIRP: RADIO > Channels > Import a CHIRP CSV shows every channel in the file before anything is written. Tap a name to rename it or turn its transmit off. What the radio can't use is listed at the end, with the reason.",
                         "- In a CHIRP import, ! means it would transmit outside the ham bands. Power goes to the nearest of high, medium or low, and long names are shortened to 10 characters.",
@@ -6644,7 +7148,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- SELECT: RADIO > Channels > Rearrange / edit > Select channels ticks several at once, then clears, moves or sets the power of them together. Select range ticks everything between the first and last ticked.",
                         "- EDIT: tap a channel's name, then Edit, to change its name, frequencies, tones, tone squelch, power, bandwidth or scan. "
                                 + "New channels go in at high power with tone squelch off; RADIO > Channels > Set power for all switches a whole group.",
-                        "- The repeater lists are stored in the phone. CONFIG > Update ham list downloads HearHam's latest now and then.",
+                        "- The repeater lists are stored in the phone. CONFIG > Update ham list downloads HearHam's latest now and then, and Winlink's gateway list.",
+                        "- FAVORITES: star repeaters with ☆ (in a list, on DETAILS or on the map). FIND > Favorites lists them, marks them all, and turns Favorites only on.",
+                        "- NEW PHONE: CONFIG > Move to a new phone saves your settings, favorites, My repeaters, names, spots, antenna heights and trip to one file. "
+                                + "On the new phone, Restore from a file shows what's in it and asks before replacing anything. Maps and terrain aren't in it.",
                         "",
                         "# GMRS",
                         "GMRS needs an FCC license (no test). The GMRS list comes from myGMRS.com and updates with the app. "
@@ -6905,6 +7412,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         if (req == REQ_WINLINK) {
             if (res == RESULT_OK && data != null && data.getData() != null) importWinlink(data.getData());
+            return;
+        }
+        if (req == REQ_MOVE_SAVE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) saveMoveFile(data.getData());
+            return;
+        }
+        if (req == REQ_MOVE_OPEN) {
+            if (res == RESULT_OK && data != null && data.getData() != null) openMoveFile(data.getData());
             return;
         }
         if (req != REQ_EXPORT || res != RESULT_OK || data == null || data.getData() == null) return;

@@ -109,18 +109,24 @@ public class StandardChannelsTest {
             assertTrue(g.title, g.channels.size() <= 30);
             for (StandardChannels.Ch c : g.channels) {
                 assertTrue(c.name, Repeater.validName(c.name));
-                assertEquals(c.name, listen, c.rxOnly);
+                if (!c.name.equals("ISS VOICE")) assertEquals(c.name, listen, c.rxOnly);
+                listen = c.rxOnly;
                 Channel ch = new Channel();
-                ch.programFull(c.name, c.rxHz, c.txHz, 0, 0, c.wide, c.power, true, c.rxOnly, false);
+                ch.programFull(c.name, c.rxHz, c.txHz, c.txTone, c.rxTone, c.wide, c.power, true, c.rxOnly, false);
                 byte[] b = ch.encode();
                 Channel back = Channel.decode(b, 0, b.length);
                 assertTrue(c.name, back.sameSettings(ch));
                 assertEquals(c.name, listen, back.txDisable);
-                assertTrue("found again", Fit.same(back, c.rxHz, c.txHz, c.rxOnly, 0, 0));
+                assertTrue("found again", Fit.same(back, c.rxHz, c.txHz, c.rxOnly, c.rxOnly ? 0 : c.txTone, c.rxTone));
                 // and on a UV-5R Mini, which has its own record with no transmit frequency for receive only
                 Channel mini = Uv5rMini.toChannel(0, Uv5rMini.fromChannel(ch, null), false);
                 assertEquals(c.name, listen, mini.txDisable);
                 assertEquals(c.rxHz, mini.rxHz);
+                if (!c.rxOnly) {                       // a different transmit band in one channel (satellites) survives too
+                    assertEquals(c.name, c.txHz, mini.txHz);
+                    assertEquals(c.name, c.txTone, mini.txSub);
+                    assertEquals(c.name, c.txHz, back.txHz);
+                }
             }
         }
     }
@@ -136,5 +142,44 @@ public class StandardChannelsTest {
         assertTrue(Fit.same(ch, 151_820_000, 151_820_000, true, 0, 0));
         ch.programFull("RPT", 462_550_000, 467_550_000, 0, 0, true, "H", true, false, false);
         assertFalse("simplex isn't the repeater pair", Fit.same(ch, 462_550_000, 462_550_000, false, 0, 0));
+    }
+
+    /** AMSAT FM Satellite Frequency Summary, Dec 17 2026 */
+    @Test
+    public void satellites() {
+        java.util.Map<String, StandardChannels.Ch> m = byName(StandardChannels.satellites());
+        StandardChannels.Ch a = m.get("SO50 1"), c = m.get("SO50 3"), e = m.get("SO50 5");
+        assertEquals(436_805_000L, a.rxHz);                 // rising: heard 10 kHz high
+        assertEquals(436_795_000L, c.rxHz);                 // overhead: as listed
+        assertEquals(436_785_000L, e.rxHz);                 // setting: 10 kHz low
+        for (StandardChannels.Ch x : new StandardChannels.Ch[]{a, c, e}) {
+            assertEquals(145_850_000L, x.txHz);
+            assertEquals(6700, x.txTone);
+            assertFalse(x.rxOnly);
+        }
+        assertEquals(7440, m.get("SO50 ARM").txTone);
+        assertEquals(6700, m.get("AO123 1").txTone);
+        assertEquals(435_410_000L, m.get("AO123 1").rxHz);
+        assertEquals(145_990_000L, m.get("ISS 3").txHz);
+        assertEquals(437_800_000L, m.get("ISS 3").rxHz);
+        assertTrue(m.get("ISS VOICE").rxOnly);
+        assertEquals(145_800_000L, m.get("ISS VOICE").rxHz);
+        assertEquals(8850, m.get("IO86 2").txTone);
+        assertEquals(0, m.get("SO131 1").txTone);
+        // AO-91: 70 cm up, 2 m down; the uplink steps low to high
+        assertEquals(145_960_000L, m.get("AO91 1").rxHz);
+        assertEquals(435_240_000L, m.get("AO91 1").txHz);
+        assertEquals(435_250_000L, m.get("AO91 3").txHz);
+        assertEquals(435_260_000L, m.get("AO91 5").txHz);
+        // left out: failing, unreliable, no schedule, 10 m uplink
+        for (String gone : new String[]{"PO101 1", "TEVEL 1", "CAS3H 1", "SO132 1"}) assertNull(gone, m.get(gone));
+        for (String n : m.keySet()) assertTrue(n + " is too long for the radio", n.length() <= 10);
+
+        Channel ch = new Channel();
+        StandardChannels.Ch s = m.get("SO50 2");
+        ch.programFull(s.name, s.rxHz, s.txHz, s.txTone, s.rxTone, s.wide, s.power, true, false, false);
+        assertEquals(436_800_000L, ch.rxHz);
+        assertEquals(145_850_000L, ch.txHz);
+        assertEquals(6700, ch.txSub);
     }
 }

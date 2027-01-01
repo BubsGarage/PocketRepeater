@@ -467,9 +467,10 @@ final class RepeaterMapView extends View {
         if (g.pins.size() == 1) {
             pin(c, g.pins.get(0), x, y);
         } else {
-            boolean marked = false, dim = true, radio = false;
+            boolean marked = false, dim = true, radio = false, fav = false;
             for (Pins.Pin p : g.pins) {
                 marked |= p.marked;
+                fav |= p.fav;
                 radio |= p.inRadio;
                 dim &= p.dim;
             }
@@ -503,6 +504,7 @@ final class RepeaterMapView extends View {
             p.setTextSize((g.pins.size() < 1000 ? 11 : 9) * dp);
             p.setColor(dim ? theme.color(HrlTheme.SUB) : Color.WHITE);
             c.drawText(String.valueOf(g.pins.size()), x, y + 4 * dp, p);
+            if (fav) star(c, x + r * 0.85f, y - r * 0.85f, 6.5f * dp);
         }
         if (sel) ring(c, x, y, (g.pins.size() == 1 ? 15 : 22) * dp, Color.WHITE, 2);
     }
@@ -540,6 +542,29 @@ final class RepeaterMapView extends View {
         if (p.inRadio) square(c, x, y, 9 * dp, Color.WHITE, 2);
         else if (p.sameChannel) corners(c, x, y, 9 * dp, Color.WHITE);
         if (p.marked) ring(c, x, y, (p.inRadio || p.sameChannel ? 14 : 10.5f) * dp, theme.color(HrlTheme.HOT), 2.5f);
+        if (p.fav) star(c, x + 9 * dp, y - 9 * dp, 6 * dp);
+    }
+
+    /** A favorite's star: gold, outlined in black, above and right of the pin. */
+    private void star(Canvas c, float x, float y, float r) {
+        android.graphics.Path d = new android.graphics.Path();
+        for (int i = 0; i < 10; i++) {
+            double a = Math.PI * i / 5 - Math.PI / 2;
+            float rr = i % 2 == 0 ? r : r * 0.45f;
+            float px = x + (float) (rr * Math.cos(a)), py = y + (float) (rr * Math.sin(a));
+            if (i == 0) d.moveTo(px, py);
+            else d.lineTo(px, py);
+        }
+        d.close();
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeWidth(3 * dp);
+        p.setColor(Color.BLACK);
+        c.drawPath(d, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFFFD21F);
+        c.drawPath(d, p);
     }
 
     /** A diamond (GMRS), outlined in black; hollow when its spot is only rough. */
@@ -617,7 +642,7 @@ final class RepeaterMapView extends View {
         t.setTypeface(bold);
         t.setTextSize(11 * dp);
         for (Pins.Pin p : on) {
-            if (!(all && !p.dim) && !p.marked && p.r != selected) continue;
+            if (!(all && !p.dim) && !p.marked && !p.fav && p.r != selected) continue;
             int col = p.r == selected ? Color.WHITE : p.marked ? theme.color(HrlTheme.HOT) : RadarDraw.bandColor(theme, p.r);
             String s = p.r.call.isEmpty() ? "?" : p.r.call.length() > 12 ? p.r.call.substring(0, 12) : p.r.call;
             MapPaint.halo(c, s, (float) sx(p.wx) + 13 * dp, (float) sy(p.wy) - 5 * dp, t, col, dp);
