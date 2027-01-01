@@ -1,3 +1,11 @@
+## PocketRepeater 1.9.0
+
+- Repeater map: new pin shapes. A dot is a ham repeater, a diamond is a GMRS repeater, an envelope is a Winlink access point.
+  The color still shows the band
+- Winlink access points on the map (MENU > Winlink list): import a channel list downloaded from winlink.org, Pat's rmslist,
+  or a CSV with call sign, grid square (or lat/lon) and frequency. Tap one for its call sign, frequency and mode; mark it and push
+  it to the radio as a simplex channel. MENU > Winlink access points turns them on and off. The list stays on the phone and works offline
+
 ## PocketRepeater 1.8.0
 
 - PocketCommander can show the nearest repeaters and open one of them on the map

@@ -27,6 +27,7 @@ final class RadarDraw {
     }
 
     static int bandColor(HrlTheme t, Repeater r) {
+        if (r.winlink) return winlinkColor(t);
         switch (r.band()) {
             case "2M": return t.color(HrlTheme.HOT);
             case "70CM": return t.color(HrlTheme.STN);
@@ -39,9 +40,20 @@ final class RadarDraw {
     /** GMRS gets a colour of its own: whichever of a few stands out most from this theme's other pins. */
     static int gmrsColor(HrlTheme t) {
         int[] used = {t.color(HrlTheme.HOT), t.color(HrlTheme.STN), t.color(HrlTheme.SUB), t.color(HrlTheme.SEC1), t.color(HrlTheme.ALERT)};
+        return farthest(used, new int[]{0xFF5FFF5F, 0xFFFF8700, 0xFFAF87FF, 0xFF5FAFFF, 0xFFFF5FD7});
+    }
+
+    /** Winlink access points: another colour of their own, apart from the bands and GMRS. */
+    static int winlinkColor(HrlTheme t) {
+        int[] used = {t.color(HrlTheme.HOT), t.color(HrlTheme.STN), t.color(HrlTheme.SUB), t.color(HrlTheme.SEC1),
+                t.color(HrlTheme.ALERT), gmrsColor(t)};
+        return farthest(used, new int[]{0xFFFFFF5F, 0xFF5FFFFF, 0xFFFF8700, 0xFFAF87FF, 0xFF5FFF5F, 0xFFFFFFFF});
+    }
+
+    private static int farthest(int[] used, int[] choices) {
         int best = 0;
         double bd = -1;
-        for (int c : new int[]{0xFF5FFF5F, 0xFFFF8700, 0xFFAF87FF, 0xFF5FAFFF, 0xFFFF5FD7}) {
+        for (int c : choices) {
             double d = 1e9;
             for (int u : used) {
                 d = Math.min(d, Math.pow(Color.red(c) - Color.red(u), 2) + Math.pow(Color.green(c) - Color.green(u), 2)

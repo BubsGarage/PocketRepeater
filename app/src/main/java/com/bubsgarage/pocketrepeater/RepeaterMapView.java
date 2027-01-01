@@ -484,8 +484,9 @@ final class RepeaterMapView extends View {
             java.util.TreeMap<String, Integer> n = new java.util.TreeMap<>();
             java.util.Map<String, Integer> col = new java.util.HashMap<>();
             for (Pins.Pin q : g.pins) {
-                n.merge(q.r.band(), 1, Integer::sum);
-                col.put(q.r.band(), RadarDraw.bandColor(theme, q.r));
+                String k = q.r.winlink ? "WINLINK" : q.r.band();
+                n.merge(k, 1, Integer::sum);
+                col.put(k, RadarDraw.bandColor(theme, q.r));
             }
             float at = -90;
             for (java.util.Map.Entry<String, Integer> e : n.entrySet()) {
@@ -512,21 +513,70 @@ final class RepeaterMapView extends View {
         return false;
     }
 
-    /** A dot in its band's colour. Marked: a ring. In the radio: a white square. Same channel only: a dashed square's corners. */
+    /**
+     * The pin's shape says what it is: a dot for a ham repeater, a diamond for GMRS, an envelope for a Winlink access
+     * point; its colour says the band. Marked: a ring. In the radio: a white square. Same channel only: a square's corners.
+     */
     void pin(Canvas c, Pins.Pin p, float x, float y) {
         Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
         int col = RadarDraw.bandColor(theme, p.r);
-        q.setColor(Color.BLACK);
-        c.drawCircle(x, y, 8 * dp, q);
-        q.setColor(p.dim ? MapTiles.blend(Color.BLACK, col, 0.45) : col);
-        c.drawCircle(x, y, (p.dim ? 4.5f : 6) * dp, q);
-        if (p.r.where == Repeater.ROUGH && !p.r.spot) {        // hollow: placed at its town's centre
+        int fill = p.dim ? MapTiles.blend(Color.BLACK, col, 0.45) : col;
+        float s = (p.dim ? 4.5f : 6) * dp;
+        boolean hollow = p.r.where == Repeater.ROUGH && !p.r.spot;   // placed at its town's centre or a grid square
+        if (p.r.winlink) {
+            envelope(c, x, y, s * 1.35f, fill, hollow);
+        } else if (p.r.band().equals("GMRS")) {
+            diamond(c, x, y, s * 1.4f, fill, hollow);
+        } else {
             q.setColor(Color.BLACK);
-            c.drawCircle(x, y, (p.dim ? 2 : 2.7f) * dp, q);
+            c.drawCircle(x, y, 8 * dp, q);
+            q.setColor(fill);
+            c.drawCircle(x, y, s, q);
+            if (hollow) {
+                q.setColor(Color.BLACK);
+                c.drawCircle(x, y, (p.dim ? 2 : 2.7f) * dp, q);
+            }
         }
         if (p.inRadio) square(c, x, y, 9 * dp, Color.WHITE, 2);
         else if (p.sameChannel) corners(c, x, y, 9 * dp, Color.WHITE);
         if (p.marked) ring(c, x, y, (p.inRadio || p.sameChannel ? 14 : 10.5f) * dp, theme.color(HrlTheme.HOT), 2.5f);
+    }
+
+    /** A diamond (GMRS), outlined in black; hollow when its spot is only rough. */
+    private void diamond(Canvas c, float x, float y, float r, int col, boolean hollow) {
+        android.graphics.Path d = new android.graphics.Path();
+        d.moveTo(x, y - r);
+        d.lineTo(x + r, y);
+        d.lineTo(x, y + r);
+        d.lineTo(x - r, y);
+        d.close();
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeJoin(Paint.Join.MITER);
+        p.setStrokeWidth(4 * dp);
+        p.setColor(Color.BLACK);
+        c.drawPath(d, p);
+        p.setStyle(hollow ? Paint.Style.STROKE : Paint.Style.FILL);
+        p.setStrokeWidth(2.2f * dp);
+        p.setColor(col);
+        c.drawPath(d, p);
+    }
+
+    /** An envelope (Winlink access point): a box with the flap's V, outlined in black. */
+    private void envelope(Canvas c, float x, float y, float r, int col, boolean hollow) {
+        float w = r * 1.15f, h = r * 0.8f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.BLACK);
+        c.drawRect(x - w - 2 * dp, y - h - 2 * dp, x + w + 2 * dp, y + h + 2 * dp, p);
+        p.setStyle(hollow ? Paint.Style.STROKE : Paint.Style.FILL);
+        p.setStrokeWidth(1.8f * dp);
+        p.setColor(col);
+        c.drawRect(x - w, y - h, x + w, y + h, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.6f * dp);
+        p.setColor(hollow ? col : Color.BLACK);
+        c.drawLine(x - w, y - h, x, y + h * 0.15f, p);
+        c.drawLine(x + w, y - h, x, y + h * 0.15f, p);
     }
 
     private void ring(Canvas c, float x, float y, float r, int col, float width) {

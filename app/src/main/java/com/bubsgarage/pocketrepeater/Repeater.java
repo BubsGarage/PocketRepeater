@@ -2,7 +2,7 @@ package com.bubsgarage.pocketrepeater;
 
 import java.util.Locale;
 
-/** One repeater from the HearHam list (ham), a HearHam GMRS state list or the myGMRS list. */
+/** One repeater from the HearHam list (ham), a HearHam GMRS state list or the myGMRS list, or a Winlink access point. */
 final class Repeater {
     String call = "";
     String city = "";
@@ -16,6 +16,7 @@ final class Repeater {
     boolean fm = true;     // usable on an analog FM radio
     boolean gmrs;
     boolean mine;          // typed in by the user
+    boolean winlink;       // a Winlink access point (RMS gateway) from an imported list; mode says how (PACKET 1200, VARA FM)
     String id = "";        // for the user's own repeaters
 
     double agl = Double.NaN;   // antenna height above the ground in metres, when the listing's text gives it
@@ -31,6 +32,7 @@ final class Repeater {
 
     String key() {
         if (mine) return "M|" + id;
+        if (winlink) return "W|" + call + "|" + outHz;
         // myGMRS has some same-name repeaters on one frequency in different towns
         return (gmrs ? "G|" : "H|") + call + "|" + outHz + (access.isEmpty() ? "" : "|" + city);
     }

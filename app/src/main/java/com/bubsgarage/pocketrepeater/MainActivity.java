@@ -140,7 +140,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private static final int MAX_RESULTS = 200;
     private static final Pattern RADIO_NAME = Pattern.compile("(?i).*(UV-?PRO|UV-?50|GMRS-?PRO|GMRS-?50|VR-?N7|GA-?5|DB50|AP-2|ZASTONE|BTECH|BENSHI|5R ?MINI|5G ?MINI|5RMINI|MINI-?5|UV-?5R|BAOFENG).*");
 
-    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4, REQ_CHIRP = 5;
+    private static final int REQ_BT = 1, REQ_LOC = 2, REQ_EXPORT = 3, REQ_BT_ON = 4, REQ_CHIRP = 5, REQ_WINLINK = 6;
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
     private static final int ST_OK = 0, ST_FAIL = 1, ST_INFO = 2;
@@ -3596,8 +3596,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     new Tab("DETAILS", HOT, false, () -> openDetail(r)),
                     new Tab("LINE OF SIGHT", HOT, false, () -> openSight(r)));
         } else {
-            bot.add(new TermView.Row().add(" ● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB)
-                    .addRgb("● GMRS ", RadarDraw.gmrsColor(theme)).noPress());
+            TermView.Row lg = new TermView.Row().add(" ● 2M ", HOT).add("● 70CM ", STN).add("● 220 ", SUB)
+                    .addRgb("◆ GMRS ", RadarDraw.gmrsColor(theme));
+            if (mapWinlink() && !Repeaters.winlink.isEmpty()) lg.addRgb("✉ WINLINK", RadarDraw.winlinkColor(theme));
+            bot.add(lg.noPress());
             bot.add(new TermView.Row().add(" ○ marked  □ in radio  ┌ same channel", DIM, false).noPress());
             bot.add(new TermView.Row().add(" " + fit(hintShown = mapHint(), COLS - 2), SUB, false).noPress());
         }
@@ -3620,19 +3622,23 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     /** Three lines about the picked repeater. */
     private void pinRows(List<TermView.Row> c, Repeater r) {
         c.add(new TermView.Row().add(" " + pad(fit(r.call.isEmpty() ? "?" : r.call, 12), 13), HOT).add(r.freq() + " ", SEC0)
-                .add(pad(r.offset(), 8), SUB).add(fit(r.tone(), 13), STN).noPress());
+                .add(pad(r.offset(), 8), SUB).add(fit(r.winlink ? r.mode : r.tone(), 13), STN).noPress());
         String where = hasLoc() && r.hasLoc() ? dist(Geo.km(locLat(), locLon(), r.lat, r.lon)) + " "
                 + Geo.compass(Geo.bearing(locLat(), locLon(), r.lat, r.lon)) + "  " : "";
         c.add(new TermView.Row().add(" " + fit(where + r.place() + (r.accessTag().isEmpty() ? "" : " [" + r.accessTag() + "]"), COLS - 2), SUB, false).noPress());
         String radio = radioText(r);
-        String rough = r.where == Repeater.ROUGH && !r.spot ? "Rough spot: its town's center" : "";
+        String rough = r.where == Repeater.ROUGH && !r.spot ? (r.winlink ? "Winlink access point, rough spot: its grid square"
+                : "Rough spot: its town's center") : r.winlink ? "Winlink access point" : "";
         c.add(new TermView.Row().add(" " + fit(!radio.isEmpty() ? radio : rough, COLS - 2), !radio.isEmpty() ? STN : DIM, false).noPress());
     }
 
     private void mapMenu() {
         boolean map = prefs.getBoolean(KEY_RADAR_MAP, true), fm = prefs.getBoolean(KEY_FMONLY, true);
+        int nw = Repeaters.winlink.size();
         menuDialog("MAP", null, new String[]{"Go to my location", "Radar view", "Save this area for offline", "Offline maps",
-                "Map underneath: " + (map ? "ON" : "OFF"), "FM only: " + (fm ? "ON" : "OFF"), "Search location"}, -1, "CLOSE", w -> {
+                "Map underneath: " + (map ? "ON" : "OFF"), "FM only: " + (fm ? "ON" : "OFF"), "Search location",
+                nw == 0 ? "Winlink access points: import a list…" : "Winlink access points: " + (mapWinlink() ? "ON" : "OFF") + " (" + nw + ")",
+                "Winlink list…"}, -1, "CLOSE", w -> {
             switch (w) {
                 case 0:
                     findMe(true);
@@ -3642,9 +3648,114 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 case 3: go("areas"); break;
                 case 4: prefs.edit().putBoolean(KEY_RADAR_MAP, !map).apply(); render(false); break;
                 case 5: prefs.edit().putBoolean(KEY_FMONLY, !fm).apply(); render(false); break;
+                case 7:
+                    if (Repeaters.winlink.isEmpty()) winlinkMenu();
+                    else {
+                        prefs.edit().putBoolean(KEY_MAP_WINLINK, !mapWinlink()).apply();
+                        render(false);
+                    }
+                    break;
+                case 8: winlinkMenu(); break;
                 default: go("loc");
             }
         });
+    }
+
+    // ------------------------------------------------ Winlink access points
+
+    static final String KEY_MAP_WINLINK = "mapWinlink";   // show the imported Winlink access points on the map
+    private static final String WINLINK_FILE = "winlink.txt";
+
+    private boolean mapWinlink() {
+        return prefs.getBoolean(KEY_MAP_WINLINK, true);
+    }
+
+    /** Reads the saved Winlink list (the file the user imported), if there is one. */
+    private void loadWinlink() {
+        File f = new File(getFilesDir(), WINLINK_FILE);
+        List<Repeater> l = new ArrayList<>();
+        if (f.exists()) {
+            try {
+                l = WinlinkList.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                onLog("winlink list: " + e);
+            }
+        }
+        synchronized (Repeaters.winlink) {
+            Repeaters.winlink.clear();
+            Repeaters.winlink.addAll(l);
+        }
+        if (!l.isEmpty()) onLog("winlink: " + l.size() + " access points");
+    }
+
+    private void winlinkMenu() {
+        int n = Repeaters.winlink.size();
+        String info = "PocketRepeater doesn't fetch Winlink's list by itself yet. Download a channel list from winlink.org "
+                + "(RMS Channels > Gateway Channels), or save Pat's \"rmslist\", then import the file here. Each line needs the "
+                + "call sign, grid square and frequency. It stays on the phone and works offline.";
+        String[] opts = n == 0 ? new String[]{"Import a list file…"} : new String[]{"Import a new list file…", "Remove the Winlink list (" + n + ")"};
+        menuDialog("WINLINK ACCESS POINTS", info, opts, -1, "CLOSE", w -> {
+            if (w == 0) openWinlinkFile();
+            else confirm("Remove the " + n + " Winlink access points from the map? Marks on them are kept until you unmark them.", () -> {
+                //noinspection ResultOfMethodCallIgnored
+                new File(getFilesDir(), WINLINK_FILE).delete();
+                loadWinlink();
+                pinsFor = "";
+                render(false);
+                showMessage("Winlink list removed", DIM);
+            });
+        });
+    }
+
+    private void openWinlinkFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_WINLINK);
+        } catch (Exception e) {
+            showMessage("This phone has no file picker", ALERT);
+        }
+    }
+
+    private void importWinlink(Uri uri) {
+        new Thread(() -> {
+            String msg;
+            int tok = HOT;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new java.io.IOException("can't open it");
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int k;
+                while ((k = in.read(buf)) > 0) {
+                    b.write(buf, 0, k);
+                    if (b.size() > 4_000_000) throw new java.io.IOException("the file is too big for a channel list");
+                }
+                String text = b.toString("UTF-8");
+                List<Repeater> l = WinlinkList.parse(text);
+                if (l.isEmpty()) {
+                    msg = "No access points found. Each line needs a call sign (like W6ABC-10), a grid square and a frequency.";
+                    tok = ALERT;
+                } else {
+                    try (OutputStream out = new java.io.FileOutputStream(new File(getFilesDir(), WINLINK_FILE))) {
+                        out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    loadWinlink();
+                    prefs.edit().putBoolean(KEY_MAP_WINLINK, true).apply();
+                    msg = l.size() + " Winlink access point" + (l.size() == 1 ? "" : "s") + " added to the map";
+                }
+            } catch (Exception e) {
+                msg = "Import failed: " + e.getMessage();
+                tok = ALERT;
+            }
+            final String m = msg;
+            final int t = tok;
+            runOnUiThread(() -> {
+                pinsFor = "";
+                render(false);
+                showMessage(m, t);
+            });
+        }).start();
     }
 
     private List<Channel> radioChannels() {
@@ -3682,7 +3793,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         List<Channel> radio = radioChannels();
         StringBuilder sig = new StringBuilder(show).append(new java.util.TreeSet<>(bs)).append(fm).append(m.hashCode()).append(listsLoading)
                 .append(Repeaters.ham.size()).append('/').append(Repeaters.gmrs.size()).append('/').append(Repeaters.mine.size())
-                .append(spotVersion).append(listVersion).append(naming());
+                .append(spotVersion).append(listVersion).append(naming()).append(mapWinlink()).append(Repeaters.winlink.size());
         for (Channel ch : radio) sig.append(ch.id).append(ch.rxHz).append(ch.txHz).append(ch.txSub).append(ch.name());
         if (sig.toString().equals(pinsFor)) return;
         pinsFor = sig.toString();
@@ -3696,6 +3807,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 if (named(ch, r)) p.inRadio = true;
             }
             out.add(p);
+        }
+        if (mapWinlink()) synchronized (Repeaters.winlink) {
+            for (Repeater r : Repeaters.winlink) {
+                Pins.Pin p = new Pins.Pin(r);
+                p.marked = !m.isEmpty() && m.contains(r.key());
+                for (Channel ch : radio) {
+                    if (Math.abs(ch.rxHz - r.outHz) >= 500 || Math.abs(ch.txHz - ch.rxHz) >= 500) continue;
+                    p.sameChannel = true;
+                    if (named(ch, r)) p.inRadio = true;
+                }
+                out.add(p);
+            }
         }
         pinCount = out.size();
         if (mapSel != null) {                       // the lists were loaded again: hold on to the picked one
@@ -5883,6 +6006,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 } catch (Exception e) {
                     onLog("gmrs list: " + e);
                 }
+                loadWinlink();
                 Repeaters.applySpots(spots.getAll());
                 loadTrip();
                 onLog("lists: " + Repeaters.ham.size() + " ham (" + Repeaters.hamSkipped + " skipped), "
@@ -6433,9 +6557,18 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "",
                         "- MOVE: drag, pinch, double-tap, or use + and -. The third button goes back to your location.",
                         "- HAM, GMRS, BOTH pick what to show. A number is a group: tap it to spread it out, or to get a list if they share one spot.",
-                        "- PINS: the color is the band. A ring means marked. A white square means it's in the radio. Square corners mean a channel in the radio has the same frequencies and tone, but another name.",
+                        "- SHAPES: a dot is a ham repeater, a diamond is a GMRS repeater, an envelope is a Winlink access point.",
+                        "- PINS: the color is the band (Winlink has its own color). A ring means marked. A white square means it's in the radio. Square corners mean a channel in the radio has the same frequencies and tone, but another name.",
                         "- A hollow pin is only placed at its town's center. All myGMRS repeaters are.",
                         "- Tap a pin for its details, to mark it, or to check line of sight.",
+                        "",
+                        "# WINLINK ACCESS POINTS",
+                        "Winlink's gateways (RMS) can show on the map too, from a list you download: MENU > Winlink list.",
+                        "- Get a channel list from winlink.org (RMS Channels > Gateway Channels), or save Pat's rmslist, then import the file. "
+                                + "Each line needs the call sign, grid square and frequency; the mode (Packet 1200, VARA FM...) is shown when it's there.",
+                        "- The list stays on the phone and works offline. Import a fresh one now and then: gateways come and go.",
+                        "- Mark one and push it like a repeater: it goes in as a simplex channel named with its call sign, ready for PocketPacket.",
+                        "- MENU > Winlink access points turns them on and off.",
                         "",
                         "# LINE OF SIGHT",
                         "Shows whether the ground blocks the path between you and a repeater.",
@@ -6768,6 +6901,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         if (req == REQ_CHIRP) {
             if (res == RESULT_OK && data != null && data.getData() != null) loadChirp(data.getData());
+            return;
+        }
+        if (req == REQ_WINLINK) {
+            if (res == RESULT_OK && data != null && data.getData() != null) importWinlink(data.getData());
             return;
         }
         if (req != REQ_EXPORT || res != RESULT_OK || data == null || data.getData() == null) return;

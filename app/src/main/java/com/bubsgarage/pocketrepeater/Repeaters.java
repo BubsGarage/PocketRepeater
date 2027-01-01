@@ -30,6 +30,8 @@ final class Repeaters {
     static final List<Repeater> gmrs = new ArrayList<>();
     /** Repeaters the user typed in. Saved by the app, not part of HearHam's data. */
     static final List<Repeater> mine = new ArrayList<>();
+    /** Winlink access points from a list the user imported (WinlinkList). Shown on the map; can be pushed as simplex channels. */
+    static final List<Repeater> winlink = new ArrayList<>();
     /** Field names seen in the data, for the data check screen. */
     static final Set<String> hamFields = new LinkedHashSet<>();
     static final Set<String> gmrsFields = new LinkedHashSet<>();
@@ -363,6 +365,10 @@ final class Repeaters {
     static Repeater byKey(String key) {
         if (key.startsWith("M|")) synchronized (mine) {
             for (Repeater r : mine) if (r.key().equals(key)) return r;
+            return null;
+        }
+        if (key.startsWith("W|")) synchronized (winlink) {
+            for (Repeater r : winlink) if (r.key().equals(key)) return r;
             return null;
         }
         boolean g = key.startsWith("G|");
