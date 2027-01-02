@@ -6,9 +6,10 @@ import java.util.Map;
 
 /**
  * Makes a UV-5R Mini look like the radios the rest of the app already talks to: it answers the app's
- * requests (radio info, bands, read channel, write channel) using the Mini's clone protocol underneath.
- * Channel groups and status aren't supported, so the app hides those.
- * No Android code: the Bluetooth link hands it a byte stream.
+ * requests (radio info, bands, status, channel groups, read channel, write channel) using the Mini's clone
+ * protocol underneath. The app numbers channels with one byte, so the Mini's 999 channels are shown as
+ * "groups" of 255: 1-255, 256-510, 511-765 and 766-999. They're windows the app looks through, not groups on
+ * the radio: switching one changes nothing there. No Android code: the Bluetooth link hands it a byte stream.
  */
 final class MiniRadio {
 
@@ -24,8 +25,14 @@ final class MiniRadio {
         void log(String s);
     }
 
-    /** Channels the app works with (its channel numbers are one byte; the rest of the Mini's 999 stay untouched). */
-    static final int APP_CHANNELS = 255;
+    /** Channels in one window (the app's channel numbers are one byte). */
+    static final int GROUP = 255;
+    /** Windows over the Mini's 999 channels. */
+    static final int GROUPS = (Uv5rMini.CHANNELS + GROUP - 1) / GROUP;
+    /** Kept for the info page: the most channels in one window. */
+    static final int APP_CHANNELS = GROUP;
+
+    private volatile int group;          // the window the app is looking through
 
     private final Port port;
     private final String bleName;
@@ -50,6 +57,45 @@ final class MiniRadio {
     MiniRadio(Port port, String bleName) {
         this.port = port;
         this.bleName = bleName == null ? "" : bleName;
+    }
+
+    /** The Mini's channel (0-based) where window g starts. */
+    static int first(int g) {
+        return g * GROUP;
+    }
+
+    /** Channels in window g: 255, and fewer in the last one. */
+    static int size(int g) {
+        return Math.max(0, Math.min(GROUP, Uv5rMini.CHANNELS - first(g)));
+    }
+
+    /** "1-255", "766-999". */
+    static String label(int g) {
+        return (first(g) + 1) + "-" + (first(g) + size(g));
+    }
+
+    int group() {
+        return group;
+    }
+
+    int first() {
+        return first(group);
+    }
+
+    int size() {
+        return size(group);
+    }
+
+    /** True if the app's channel rel in the window showing is kept exactly as it is on the radio. */
+    boolean isKeptHere(int rel) {
+        return rel >= 0 && rel < size() && isKept(first() + rel);
+    }
+
+    /** Channels in the window showing that are kept as they are. */
+    int keptHere() {
+        int n = 0;
+        for (int id : kept) if (id >= first() && id < first() + size() && isKept(id)) n++;
+        return n;
     }
 
     // ---------------------------------------------------------------- clone protocol
@@ -334,15 +380,33 @@ final class MiniRadio {
         switch (req.command) {
             case Proto.CMD_GET_DEV_INFO:
                 if (!unlocked && !unlock()) return null;
-                return reply(req, Uv5rMini.devInfoBody(APP_CHANNELS, gmrs));
+                return reply(req, Uv5rMini.devInfoBody(GROUP, GROUPS, gmrs));
+            case Proto.CMD_GET_HT_STATUS:
+                return reply(req, statusBody(group));
+            case Proto.CMD_SET_REGION:
+                if (b.length > 0 && (b[0] & 0xFF) < GROUPS) {
+                    group = b[0] & 0xFF;
+                    port.log("mini: showing channels " + label(group));
+                }
+                return null;
+            case Proto.CMD_READ_REGION_NAME: {
+                int g = b.length > 0 ? b[0] & 0xFF : 0;
+                if (g >= GROUPS) return status(req, 5);
+                byte[] name = ("CH " + label(g)).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                byte[] out = new byte[2 + Proto.GROUP_NAME_LEN];
+                out[1] = (byte) g;
+                System.arraycopy(name, 0, out, 2, Math.min(name.length, Proto.GROUP_NAME_LEN));
+                return reply(req, out);
+            }
             case Proto.CMD_READ_FREQ_RANGE:
                 return reply(req, Uv5rMini.bandsBody(gmrs));
             case Proto.CMD_READ_RF_CH: {
-                int id = b.length > 0 ? b[0] & 0xFF : 0;
-                if (id >= APP_CHANNELS) return status(req, 5);
+                int rel = b.length > 0 ? b[0] & 0xFF : 0;
+                if (rel >= size()) return status(req, 5);
                 // a channel just written isn't cached, so this goes to the radio
-                Channel c = readChannel(id, false);
+                Channel c = readChannel(first() + rel, false);
                 if (c == null) return null;
+                c.id = rel;                     // the app's number for it, in this window
                 byte[] rec = c.encode();
                 byte[] out = new byte[1 + rec.length];
                 System.arraycopy(rec, 0, out, 1, rec.length);
@@ -350,14 +414,25 @@ final class MiniRadio {
             }
             case Proto.CMD_WRITE_RF_CH: {
                 Channel c = Channel.decode(b, 0, b.length);
-                if (c.id >= APP_CHANNELS) return status(req, 5);
+                if (c.id >= size()) return status(req, 5);
+                c.id += first();                // the Mini's own channel
                 return writeChannel(c) ? status(req, 0) : status(req, 6);
             }
-            case Proto.CMD_SET_REGION:
-                return null;
             default:
-                return status(req, 1);      // NOT_SUPPORTED: status, channel groups
+                return status(req, 1);      // NOT_SUPPORTED: renaming groups and the rest
         }
+    }
+
+    /** A status reply: on, idle, and which window the app is looking through. */
+    static byte[] statusBody(int g) {
+        Bits.Writer w = new Bits.Writer();
+        w.write(0, 8);                                   // OK
+        w.bool(true).bool(false).bool(false).bool(false); // on, not transmitting, squelch, receiving
+        w.write(0, 2).bool(false).bool(false);           // dual watch, scanning, FM radio
+        w.write(0, 4);                                   // channel (low bits)
+        w.bool(false).bool(false).bool(false).write(0, 1);
+        w.write(0, 4).write(g, 6).write(0, 4).write(0, 2); // rssi, group, channel (high bits)
+        return w.toBytes();
     }
 
     private static Proto.Msg reply(Proto.Msg req, byte[] body) {

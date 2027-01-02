@@ -58,7 +58,7 @@
 | Baofeng UV-5R Mini | Should work, untested |
 | Baofeng UV-5R Mini with Open-UV5R-Mini firmware | In testing (BT CHIRP open, phone paired) |
 
-The BTECH, Vero and Radioddity radios share one Bluetooth protocol; the Baofeng Minis use their own, which PocketRepeater also speaks. If yours misbehaves, open **CONFIG > Log**, tap **Copy log** and open an issue with it.
+The BTECH, Vero and Radioddity radios share one Bluetooth protocol; the Baofeng Minis use their own, which PocketRepeater also speaks. On a Mini, all 999 channels are shown in four parts (1-255, 256-510, 511-765, 766-999) under **RADIO > Channel groups**. If yours misbehaves, open **CONFIG > Log**, tap **Copy log** and open an issue with it.
 
 ## Install
 

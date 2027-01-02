@@ -173,12 +173,14 @@ public class MiniRadioTest {
         assertNotNull(info);
         Proto.DevInfo d = Proto.DevInfo.decode(info.body);
         assertEquals(255, d.channelCount);
-        assertEquals(0, d.regionCount);
+        assertEquals(4, d.regionCount);            // 999 channels as 1-255, 256-510, 511-765, 766-999
         assertFalse(d.supportMediumPower);
         assertFalse(m.gmrs);
         List<Proto.Band> b = Proto.parseFreqRange(m.handle(Proto.decode(Proto.readFreqRange())).body);
         assertEquals(Uv5rMini.bands(false).toString(), b.toString());
-        assertEquals(1, m.handle(Proto.decode(Proto.getHtStatus())).status());   // not supported
+        Proto.HtStatus st = Proto.HtStatus.decode(m.handle(Proto.decode(Proto.getHtStatus())).body);
+        assertTrue(st.extended);
+        assertEquals(0, st.currentRegion);
         assertEquals(Proto.OK, info.status());
     }
 
@@ -642,5 +644,55 @@ public class MiniRadioTest {
         assertEquals(146_730_000L, Uv5rMini.getFreq(f.rec(1), 0));
         assertArrayEquals(zero, f.rec(0));     // untouched slots stay as they were
         assertArrayEquals(zero, f.rec(2));
+    }
+
+    /** The app numbers channels with one byte: the Mini's 999 are shown 255 at a time. */
+    @Test
+    public void allNineHundredNinetyNineChannels() throws Exception {
+        FakeMini f = new FakeMini(Uv5rMini.IDENT_COLOR);
+        byte[] a = chirpRec(146.73, 146.13, 0, 1072, "CH 300");
+        byte[] z = chirpRec(147.0, 147.0, 0, 0, "CH 999");
+        f.put(299, a);
+        f.put(998, z);
+        MiniRadio m = new MiniRadio(f, "UV-5R Mini");
+        assertTrue(m.unlock());
+        assertEquals("1-255", MiniRadio.label(0));
+        assertEquals("256-510", MiniRadio.label(1));
+        assertEquals("511-765", MiniRadio.label(2));
+        assertEquals("766-999", MiniRadio.label(3));
+        assertEquals(234, MiniRadio.size(3));
+        assertEquals("CH 766-999", Proto.regionName(m.handle(Proto.decode(Proto.readRegionName(3))).body));
+
+        assertNull(m.handle(Proto.decode(Proto.setRegion(1))));          // no reply, like the UV-Pro
+        assertEquals(1, Proto.HtStatus.decode(m.handle(Proto.decode(Proto.getHtStatus())).body).currentRegion);
+        Proto.Msg r = m.handle(Proto.decode(Proto.readRfCh(299 - 255)));
+        Channel c = Channel.decode(r.body, 1, r.body.length - 1);
+        assertEquals(44, c.id);                                           // the app's number in this part
+        assertEquals("CH 300", c.name());
+        assertEquals(146_730_000L, c.rxHz);
+
+        m.handle(Proto.decode(Proto.setRegion(3)));
+        assertEquals(234, m.size());
+        assertEquals(5, m.handle(Proto.decode(Proto.readRfCh(234))).status());   // past channel 999
+        assertEquals("CH 999", Channel.decode(m.handle(Proto.decode(Proto.readRfCh(233))).body, 1,
+                m.handle(Proto.decode(Proto.readRfCh(233))).body.length - 1).name());
+        // write channel 776 (part 4, number 11)
+        for (int i = 0; i < 12; i++) m.handle(Proto.decode(Proto.readRfCh(i)));
+        Channel n = new Channel();
+        n.id = 10;
+        n.clear();
+        n.program(rep(445.68, -5, 107.2), "PALOMAR 70", "H", false, false);
+        assertEquals(Proto.OK, m.handle(Proto.decode(Proto.writeRfCh(n))).status());
+        assertNull(m.commit(x -> {}));
+        assertEquals(445_680_000L, Uv5rMini.getFreq(f.rec(775), 0));
+        assertEquals("PALOMAR 70", Uv5rMini.name(f.rec(775)));
+        assertArrayEquals(Uv5rMini.emptyRec(), f.rec(10));               // not channel 11
+        assertArrayEquals(a, f.rec(299));
+        assertArrayEquals(z, f.rec(998));
+        // back to the first part: channel 11 is still empty there
+        m.handle(Proto.decode(Proto.setRegion(0)));
+        assertTrue(Channel.decode(m.handle(Proto.decode(Proto.readRfCh(10))).body, 1,
+                m.handle(Proto.decode(Proto.readRfCh(10))).body.length - 1).isEmpty());
+        assertEquals(1, m.handle(Proto.decode(Proto.writeRegionName(0, "X"))).status());   // can't rename
     }
 }

@@ -624,7 +624,21 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         return new HashSet<>(prefs.getStringSet(KEY_MARKS, new HashSet<>()));
     }
 
+    /** The channel number to show for slot id: on a UV-5R Mini, counted across its 999 (its groups are windows of them). */
+    private int chNo(int id) {
+        MiniRadio mr = link == null ? null : link.mini();
+        return mr == null ? id + 1 : mr.first() + id + 1;
+    }
+
+    /** chNo for a slot in group g. */
+    private int chNoIn(int g, int id) {
+        MiniRadio mr = link == null ? null : link.mini();
+        return mr == null ? id + 1 : MiniRadio.first(g) + id + 1;
+    }
+
     private int channelCount() {
+        MiniRadio mr = link == null ? null : link.mini();
+        if (mr != null) return mr.size();            // the group it's on: the last one is shorter
         Proto.DevInfo d = devInfo;
         return d != null && d.channelCount > 0 ? d.channelCount : 30;
     }
@@ -866,7 +880,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             para(c, "Baofeng UV-5G Mini (tested) and UV-5R Mini (should work): first turn on MENU > Wireless CPS on the radio. "
                     + "Changes go in as one upload; a stock radio then restarts, so reconnect to see them. "
                     + "Open-UV5R-Mini firmware (in testing): open MENU > BLUETOOTH > BT CHIRP and pair the phone once (press 5 there). "
-                    + "PocketRepeater works with its channels 1-255; the rest are left as they are. "
+                    + "PocketRepeater shows its 999 channels in parts: 1-255, 256-510, 511-765 and 766-999 (RADIO > Channel groups). "
                     + "On the 5G Mini, channels 1-30 are the fixed GMRS channels and are skipped.", DIM);
             c.add(blank());
             c.add(button(scanning ? "Scanning..." : "Scan for radios", HOT, this::findRadio));
@@ -1189,19 +1203,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             List<Channel> got = new ArrayList<>();
             int ok = 0;
             for (int i = 0; i < count; i++) {
-                setBusy("Reading channel " + (i + 1) + " of " + count + "...");
+                setBusy("Reading channel " + chNo(i) + " (" + (i + 1) + " of " + count + ")...");
                 m = link.request(Proto.readRfCh(i), 3000);
                 if (m == null) {
-                    showMessage("Radio stopped answering at channel " + (i + 1) + ". Nothing was changed.", ALERT);
+                    showMessage("Radio stopped answering at channel " + chNo(i) + ". Nothing was changed.", ALERT);
                     return false;
                 }
                 if (m.status() != Proto.OK) {
-                    onLog("channel " + (i + 1) + ": " + Proto.statusName(m.status()));
+                    onLog("channel " + chNo(i) + ": " + Proto.statusName(m.status()));
                     continue;
                 }
                 Channel ch = Channel.decode(m.body, 1, m.body.length - 1);
                 if (Arrays.equals(ch.encode(), ch.raw)) ok++;
-                else onLog("ENCODER MISMATCH ch " + (i + 1) + "\n  radio " + Bits.hex(ch.raw) + "\n  ours  " + Bits.hex(ch.encode()));
+                else onLog("ENCODER MISMATCH ch " + chNo(i) + "\n  radio " + Bits.hex(ch.raw) + "\n  ours  " + Bits.hex(ch.encode()));
                 got.add(ch);
             }
             synchronized (channels) {
@@ -1212,10 +1226,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             if (mr != null) {
                 // channels the app can't rebuild exactly are locked and kept as they are, so they don't stop writing:
                 // channels that aren't changed go back to the radio byte for byte
-                onLog("mini: " + mr.model + ", channels 1-" + MiniRadio.APP_CHANNELS + " read"
-                        + (mr.encoderErrors > 0 ? "; " + mr.encoderErrors + " kept as they are (shown locked)" : "")
-                        + (mr.gmrs ? "; channels 1-30 are fixed GMRS" : ""));
-                if (mr.encoderErrors > 0) showMessage(mr.encoderErrors + " channel" + (mr.encoderErrors == 1 ? "" : "s")
+                int kept = mr.keptHere();
+                onLog("mini: " + mr.model + ", channels " + MiniRadio.label(mr.group()) + " read"
+                        + (kept > 0 ? "; " + kept + " kept as they are (shown locked)" : "")
+                        + (mr.gmrs && mr.group() == 0 ? "; channels 1-30 are fixed GMRS" : ""));
+                if (kept > 0) showMessage(kept + " channel" + (kept == 1 ? "" : "s")
                         + " locked and kept as they are: PocketRepeater can't rebuild them exactly. The rest can be written.", ALERT);
             }
             String[] gn = new String[Math.max(0, devInfo.regionCount)];
@@ -1344,7 +1359,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 }
                 boolean changed = editing && changed(i);
                 TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
-                        .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
+                        .add(String.format(Locale.US, "%02d ", chNo(ch.id)), changed ? ALERT : HOT);
                 if (ch.isEmpty()) {
                     r.add("(empty)", DIM, false);
                 } else {
@@ -1377,19 +1392,19 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private TermView.Row editRow(Channel ch, int i, int size) {
         if (ch.fixedFreq) {
-            TermView.Row r = new TermView.Row().add(" ", ALERT).add(String.format(Locale.US, "%02d ", ch.id + 1), DIM)
+            TermView.Row r = new TermView.Row().add(" ", ALERT).add(String.format(Locale.US, "%02d ", chNo(ch.id)), DIM)
                     .add(pad(ch.name().isEmpty() ? "-" : ch.name(), 10) + " " + fit(Channel.mhz(ch.rxHz), 8) + " (locked)", DIM, false);
             MiniRadio mk = link == null ? null : link.mini();
-            boolean keptCh = mk != null && mk.isKept(i);
-            r.tap = col -> showMessage(keptCh ? "CH " + (i + 1) + " is kept as it is: PocketRepeater can't rebuild it exactly. "
-                    + "Change it in other software if you need to." : "CH " + (i + 1) + " is locked by the radio", keptCh ? ALERT : DIM);
+            boolean keptCh = mk != null && mk.isKeptHere(i);
+            r.tap = col -> showMessage(keptCh ? "CH " + chNo(i) + " is kept as it is: PocketRepeater can't rebuild it exactly. "
+                    + "Change it in other software if you need to." : "CH " + chNo(i) + " is locked by the radio", keptCh ? ALERT : DIM);
             r.pressTok = DIM;
             return r;
         }
         boolean changed = changed(i);
         boolean sel = picked != null ? picked.contains(i) : i == lastMoved;
         TermView.Row r = new TermView.Row().add(changed ? "*" : " ", ALERT)
-                .add(String.format(Locale.US, "%02d ", ch.id + 1), changed ? ALERT : HOT);
+                .add(String.format(Locale.US, "%02d ", chNo(ch.id)), changed ? ALERT : HOT);
         if (ch.isEmpty()) {
             r.add(pad("(empty)", 26), sel ? HOT : DIM, sel, false);
         } else {
@@ -1436,7 +1451,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).id != i) {
-                showMessage("Channel " + (i + 1) + " wasn't read. Read the radio again first.", ALERT);
+                showMessage("Channel " + chNo(i) + " wasn't read. Read the radio again first.", ALERT);
                 return false;
             }
         }
@@ -1492,7 +1507,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         draft.add(to, ch);
         lastMoved = to;
         renumber();
-        if (!quiet) showMessage((ch.isEmpty() ? "Empty slot" : ch.name()) + " moved to CH " + (to + 1), HOT);
+        if (!quiet) showMessage((ch.isEmpty() ? "Empty slot" : ch.name()) + " moved to CH " + chNo(to), HOT);
     }
 
     private void swapChannels(int a, int b) {
@@ -1504,20 +1519,20 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         Collections.swap(draft, a, b);
         lastMoved = b;
         renumber();
-        showMessage("Swapped CH " + (a + 1) + " and CH " + (b + 1), HOT);
+        showMessage("Swapped CH " + chNo(a) + " and CH " + chNo(b), HOT);
     }
 
     /** Asks for a channel number, then runs the action with its 0-based index. */
     private void askChannel(String title, String info, java.util.function.IntConsumer then) {
-        int n = draft == null ? 0 : draft.size();
-        textDialog(title, info + " (1-" + n + ")", "", false, v -> {
+        int n = draft == null ? 0 : draft.size(), b = chNo(0) - 1;
+        textDialog(title, info + " (" + (b + 1) + "-" + (b + n) + ")", "", false, v -> {
             try {
-                int ch = Integer.parseInt(v.trim());
+                int ch = Integer.parseInt(v.trim()) - b;
                 if (ch < 1 || ch > n) throw new NumberFormatException();
                 then.accept(ch - 1);
                 return true;
             } catch (NumberFormatException e) {
-                showMessage("Pick a channel from 1 to " + n, ALERT);
+                showMessage("Pick a channel from " + (b + 1) + " to " + (b + n), ALERT);
                 return false;
             }
         });
@@ -1526,7 +1541,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void channelMenu(int i) {
         if (draft == null || i >= draft.size()) return;
         Channel ch = draft.get(i);
-        String title = "CH " + (i + 1) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
+        String title = "CH " + chNo(i) + "  " + (ch.isEmpty() ? "(empty)" : ch.name() + "  " + Channel.mhz(ch.rxHz));
         List<String> opts = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
         if (ch.isEmpty()) {
@@ -1536,9 +1551,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             acts.add(() -> openForm(null, i));
         }
         opts.add("Move to channel…");
-        acts.add(() -> askChannel("MOVE TO", "Move CH " + (i + 1) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)));
+        acts.add(() -> askChannel("MOVE TO", "Move CH " + chNo(i) + " to which channel? The others shift to make room.", to -> moveChannel(i, to, false)));
         opts.add("Swap with channel…");
-        acts.add(() -> askChannel("SWAP WITH", "Swap CH " + (i + 1) + " with which channel?", to -> swapChannels(i, to)));
+        acts.add(() -> askChannel("SWAP WITH", "Swap CH " + chNo(i) + " with which channel?", to -> swapChannels(i, to)));
         if (!ch.isEmpty()) {
             opts.add("Edit (name, tones, frequency…)");
             acts.add(() -> editChannel(i));
@@ -1561,7 +1576,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             list = new ArrayList<>(Repeaters.mine);
         }
         if (list.isEmpty()) {
-            menuDialog("MY REPEATERS", "You haven't added any yet. Type one in now and it goes into CH " + (i + 1) + ".",
+            menuDialog("MY REPEATERS", "You haven't added any yet. Type one in now and it goes into CH " + chNo(i) + ".",
                     new String[]{"Type in a new repeater…"}, -1, "CANCEL", w -> openForm(null, i));
             return;
         }
@@ -1571,7 +1586,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             items[k] = pad(fit(nameFor(r), 10), 10) + " " + r.freq() + (r.tone().isEmpty() ? "" : " " + r.tone());
         }
         items[list.size()] = "+ Type in a new one…";
-        menuDialog("PUT IN CH " + (i + 1), "Pick one of your repeaters.", items, -1, "CANCEL", w -> {
+        menuDialog("PUT IN CH " + chNo(i), "Pick one of your repeaters.", items, -1, "CANCEL", w -> {
             if (w == list.size()) openForm(null, i);
             else placeRepeater(i, list.get(w));
         });
@@ -1593,7 +1608,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         ch.id = i;
         lastMoved = i;
         render(false);
-        showMessage(nameFor(r) + " goes in CH " + (i + 1) + " when you write", HOT);
+        showMessage(nameFor(r) + " goes in CH " + chNo(i) + " when you write", HOT);
     }
 
     /** Edits one draft channel field by field; comes back here after each change until DONE. */
@@ -1613,14 +1628,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 "Bandwidth   " + (ch.wide ? "wide" : "narrow"),
                 "Scan        " + (ch.scan ? "on" : "off"),
         };
-        menuDialog("EDIT CH " + (i + 1), "Tap a setting to change it. Changes go to the radio when you write.", items, -1, "DONE", w -> {
+        menuDialog("EDIT CH " + chNo(i), "Tap a setting to change it. Changes go to the radio when you write.", items, -1, "DONE", w -> {
             switch (w) {
                 case 0:
                     renameChannel(i, () -> editChannel(i));
                     break;
                 case 1:
                     if (locked) {
-                        showMessage("CH " + (i + 1) + "'s frequency is locked by the radio", ALERT);
+                        showMessage("CH " + chNo(i) + "'s frequency is locked by the radio", ALERT);
                         editChannel(i);
                         break;
                     }
@@ -1776,7 +1791,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     private void renameChannel(int i, Runnable after) {
         Channel ch = draft.get(i);
-        textDialog("CHANNEL NAME", "CH " + (i + 1) + ". Up to 10 characters, shown on the radio. Blank = no name.",
+        textDialog("CHANNEL NAME", "CH " + chNo(i) + ". Up to 10 characters, shown on the radio. Blank = no name.",
                 ch.name(), false, v -> {
                     String n = v.trim();
                     if (!n.isEmpty() && !Repeater.validName(n)) {
@@ -1792,7 +1807,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void clearChannel(int i) {
-        if (clearSlot(i)) showMessage("CH " + (i + 1) + " will be cleared", HOT);
+        if (clearSlot(i)) showMessage("CH " + chNo(i) + " will be cleared", HOT);
     }
 
     /** Empties draft slot i (not shown on screen until the next render). False if the radio has it locked. */
@@ -1857,7 +1872,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 + " together, starting at which channel? The others shift to make room.", to -> {
             List<Channel> out = SlotMoves.moveBlock(draft, picked, to, ch -> ch.fixedFreq);
             if (out == null) {
-                showMessage(to + k > draft.size() ? "Not enough room after CH " + (to + 1)
+                showMessage(to + k > draft.size() ? "Not enough room after CH " + chNo(to)
                         : "That would move a channel the radio has locked", ALERT);
                 return;
             }
@@ -1867,7 +1882,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             for (int j = 0; j < k; j++) picked.add(to + j);   // still ticked, now in their new place
             lastMoved = to;
             renumber();
-            showMessage(k + " channel" + (k == 1 ? "" : "s") + " moved to CH " + (to + 1) + "-" + (to + k), HOT);
+            showMessage(k + " channel" + (k == 1 ? "" : "s") + " moved to CH " + chNo(to) + "-" + chNo(to + k - 1), HOT);
         });
     }
 
@@ -1902,7 +1917,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         int a = picked.first(), b = picked.last();
         for (int i = a; i <= b; i++) if (!draft.get(i).fixedFreq) picked.add(i);
         render(false);
-        showMessage("CH " + (a + 1) + "-" + (b + 1) + " ticked (" + picked.size() + ")", HOT);
+        showMessage("CH " + chNo(a) + "-" + chNo(b) + " ticked (" + picked.size() + ")", HOT);
     }
 
     private void pickAll() {
@@ -1953,8 +1968,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         continue;
                     }
                     for (int tries = 0; tries < 2 && (got == null || !Arrays.equals(got, base.get(i))); tries++) {
-                        onLog("CH " + (i + 1) + " looked different, reading it again");
-                        setBusy("Checking CH " + (i + 1) + " again...");
+                        onLog("CH " + chNo(i) + " looked different, reading it again");
+                        setBusy("Checking CH " + chNo(i) + " again...");
                         Proto.Msg m = link.request(Proto.readRfCh(i), 3000);
                         if (m != null && m.status() == Proto.OK) got = Channel.decode(m.body, 1, m.body.length - 1).raw;
                     }
@@ -1966,9 +1981,9 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                             Channel is = Channel.decode(got, 0, got.length);
                             nowTxt = is.isEmpty() ? "empty" : is.name() + " " + Channel.mhz(is.rxHz);
                         }
-                        onLog("CH " + (i + 1) + " differs from when editing started\n  then " + Bits.hex(base.get(i))
+                        onLog("CH " + chNo(i) + " differs from when editing started\n  then " + Bits.hex(base.get(i))
                                 + "\n  now  " + (got == null ? "(no answer)" : Bits.hex(got)));
-                        showMessage("CH " + (i + 1) + " on the radio changed since you started editing (was " + wasTxt
+                        showMessage("CH " + chNo(i) + " on the radio changed since you started editing (was " + wasTxt
                                 + ", now " + nowTxt + "). Nothing written. Discard and start again. Details in the log.", ALERT);
                         return;
                     }
@@ -1978,7 +1993,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                     if (Arrays.equals(want.get(i), base.get(i))) continue;
                     done++;
                     if (alreadyDone[i]) continue;
-                    setBusy("Writing CH " + (i + 1) + " (" + done + "/" + n + ")...");
+                    setBusy("Writing CH " + chNo(i) + " (" + done + "/" + n + ")...");
                     lastVerifyProblem = "";
                     if (!writeAndVerify(want.get(i))) {
                         // Remember what's on the radio now, so the edits that did go in stop showing as changes
@@ -1989,7 +2004,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                                 if (c2.id < draftBase.size() && c2.raw != null) draftBase.set(c2.id, c2.raw.clone());
                             render(false);
                         });
-                        showMessage("Stopped at CH " + (i + 1) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
+                        showMessage("Stopped at CH " + chNo(i) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
                                 + ". The ones before it were written. Tap WRITE to try the rest again.", ALERT);
                         return;
                     }
@@ -2032,11 +2047,11 @@ public class MainActivity extends Activity implements RadioLink.Listener {
 
     /** "CH 5" or "G3 CH 5" if the radio already has this channel, else "". */
     private String whereIn(long rx, long tx, boolean rxOnly, int txSub, int rxSub) {
-        for (Channel ch : groupNow()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return "CH " + (ch.id + 1);
+        for (Channel ch : groupNow()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return "CH " + chNo(ch.id);
         int cur = curGroup();
         for (Map.Entry<Integer, List<Channel>> e : groupCache.entrySet()) {
             if (e.getKey() == cur) continue;
-            for (Channel ch : e.getValue()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return "G" + (e.getKey() + 1) + " CH " + (ch.id + 1);
+            for (Channel ch : e.getValue()) if (Fit.same(ch, rx, tx, rxOnly, txSub, rxSub)) return link != null && link.mini() != null ? "CH " + chNoIn(e.getKey(), ch.id) : "G" + (e.getKey() + 1) + " CH " + (ch.id + 1);
         }
         return "";
     }
@@ -2270,7 +2285,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         lastMoved = free.get(0);
         picked = null;
         backTo("chans");
-        showMessage(n + " channel" + (n == 1 ? " goes in CH " + (free.get(0) + 1) : "s go in CH " + (free.get(0) + 1) + "-" + (free.get(n - 1) + 1))
+        showMessage(n + " channel" + (n == 1 ? " goes in CH " + chNo(free.get(0)) : "s go in CH " + chNo(free.get(0)) + "-" + chNo(free.get(n - 1)))
                 + " when you write", HOT);
     }
 
@@ -2574,7 +2589,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 if (g < n - 1) c.add(blank());
             }
             c.add(blank());
-            para(c, "Tap a group to switch the radio to it or rename it. Pushing repeaters and rearranging "
+            if (link != null && link.mini() != null) para(c, "The Mini's 999 channels come in " + n + " parts of up to "
+                    + MiniRadio.GROUP + ". Tap one to show and edit those channels. Pushing repeaters and rearranging work on "
+                    + "the part that's showing. The radio itself doesn't change: it still has all 999 in one list.", DIM);
+            else para(c, "Tap a group to switch the radio to it or rename it. Pushing repeaters and rearranging "
                     + "work on the group the radio is on.", DIM);
             if (cur < 0) para(c, "This radio didn't report which group it's on.", ALERT);
             c.add(blank());
@@ -2585,7 +2603,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     }
 
     private void groupMenu(int g) {
-        String[] opts = {"Switch radio to this group", "Rename this group"};
+        boolean mini = link != null && link.mini() != null;
+        String[] opts = mini ? new String[]{"Show these channels"} : new String[]{"Switch radio to this group", "Rename this group"};
         menuDialog("GROUP " + (g + 1) + (groupLabel(g).length() > 3 ? " · " + groupLabel(g).substring(3) : ""),
                 g == curGroup() ? "The radio is on this group now." : null, opts, -1, "CANCEL", which -> {
                     if (which == 0) switchGroup(g);
@@ -2604,14 +2623,14 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             return;
         }
         if (g == curGroup()) {
-            showMessage("The radio is already on " + groupLabel(g), DIM);
+            showMessage(link.mini() != null ? "Already showing channels " + MiniRadio.label(g) : "The radio is already on " + groupLabel(g), DIM);
             return;
         }
         Runnable go = () -> worker.execute(() -> {
             try {
                 if (switchGroupNow(g)) {
                     readAll();
-                    showMessage("Radio is on " + groupLabel(g), STN);
+                    showMessage(link.mini() != null ? "Showing channels " + MiniRadio.label(g) : "Radio is on " + groupLabel(g), STN);
                 } else {
                     showMessage("The radio didn't confirm the switch. Check the radio, then Read radio.", ALERT);
                 }
@@ -2621,7 +2640,8 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                 refresh();
             }
         });
-        if (draft != null && changedCount() > 0) confirm("You have channel edits that aren't written. Switching groups throws them away. Switch anyway?", go);
+        if (draft != null && changedCount() > 0) confirm("You have channel edits that aren't written. Switching "
+                + (link.mini() != null ? "to other channels" : "groups") + " throws them away. Switch anyway?", go);
         else go.run();
     }
 
@@ -2750,9 +2770,13 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         Proto.HtStatus hs = htStatus;
         int cur = hs != null && hs.currentRegion >= 0 ? hs.currentRegion + 1 : -1;
-        String warn = s.group > 0 && cur > 0 && s.group != cur
-                ? "\n\nCareful: this backup is from group " + s.group + " but the radio is on group " + cur
-                + ". It will be written into group " + cur + "." : "";
+        // a Mini backup from before the Mini had groups holds channels 1-255: group 1
+        int from = s.group > 0 ? s.group : link != null && link.mini() != null ? 1 : -1;
+        String warn = from > 0 && cur > 0 && from != cur
+                ? "\n\nCareful: this backup is from " + (link != null && link.mini() != null ? "channels " + MiniRadio.label(from - 1)
+                + " but the radio's channel list is on " + MiniRadio.label(cur - 1) + ". It will be written into "
+                + MiniRadio.label(cur - 1) + "." : "group " + from + " but the radio is on group " + cur
+                + ". It will be written into group " + cur + ".") : "";
         final Backup.Saved saved = s;
         confirm("Write " + s.raws.size() + " channels from the " + backupWhen(f) + " backup into the radio?" + warn
                 + "\n\nThe radio is read and backed up first.", () -> worker.execute(() -> {
@@ -2783,22 +2807,22 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         int id = chBytes[0] & 0xFF;
         Proto.Msg m = link.request(Proto.encode(Proto.CMD_WRITE_RF_CH, chBytes), 4000);
         if (m == null || m.status() != Proto.OK) {
-            onLog("write ch " + (id + 1) + " failed: " + (m == null ? "no reply" : Proto.statusName(m.status())));
+            onLog("write ch " + chNo(id) + " failed: " + (m == null ? "no reply" : Proto.statusName(m.status())));
             return false;
         }
         m = link.request(Proto.readRfCh(id), 3000);
         if (m == null || m.status() != Proto.OK) {
-            onLog("read-back ch " + (id + 1) + " failed");
+            onLog("read-back ch " + chNo(id) + " failed");
             return false;
         }
         Channel back = Channel.decode(m.body, 1, m.body.length - 1);
         if (!Arrays.equals(back.raw, chBytes)) {
             Channel sent = Channel.decode(chBytes, 0, chBytes.length);
-            onLog("CH " + (id + 1) + " stored a little differently (" + sent.differences(back) + ")\n  sent "
+            onLog("CH " + chNo(id) + " stored a little differently (" + sent.differences(back) + ")\n  sent "
                     + Bits.hex(chBytes) + "\n  read " + Bits.hex(back.raw));
             if (!sent.sameSettings(back)) {
-                onLog("VERIFY MISMATCH ch " + (id + 1) + ": " + sent.differences(back));
-                lastVerifyProblem = "CH " + (id + 1) + ": " + sent.differences(back);
+                onLog("VERIFY MISMATCH ch " + chNo(id) + ": " + sent.differences(back));
+                lastVerifyProblem = "CH " + chNo(id) + ": " + sent.differences(back);
                 return false;
             }
         }
@@ -4227,10 +4251,10 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         Channel same = null;
         for (Channel ch : radioChannels()) {
             if (TripPlanner.inRadio(Collections.singletonList(ch), r) == null) continue;
-            if (named(ch, r)) return "In the radio: channel " + (ch.id + 1);
+            if (named(ch, r)) return "In the radio: channel " + chNo(ch.id);
             if (same == null) same = ch;
         }
-        return same == null ? "" : "Same channel as CH " + (same.id + 1) + (same.name().isEmpty() ? "" : " (" + same.name() + ")");
+        return same == null ? "" : "Same channel as CH " + chNo(same.id) + (same.name().isEmpty() ? "" : " (" + same.name() + ")");
     }
 
     /** Pins for everything that passes the filters, anywhere: the map isn't tied to the search radius. */
@@ -5596,7 +5620,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             anyOob |= oob;
             if (i > 0) c.add(blank());
             boolean custom = customName(r);
-            TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", id + 1), HOT)
+            TermView.Row pr = new TermView.Row().add(String.format(Locale.US, "CH %02d ", chNo(id)), HOT)
                     .add(pad(nameFor(r).isEmpty() ? "(no name)" : nameFor(r), 10) + " ", custom ? HOT : HrlTheme.sec(i), true)
                     .add(r.freq(), SEC0, false).add(rxo ? " RX" : "   ", ALERT, true)
                     .add(" [NAME]", DIM, false);
@@ -5650,27 +5674,27 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(blank());
         if (firstEmpty >= 0) {
             final int fe = firstEmpty;
-            c.add(button("First empty channel: CH " + (fe + 1) + " (" + emptyCount + " empty)", HOT, () -> setStart(fe + 1)));
+            c.add(button("First empty channel: CH " + chNo(fe) + " (" + emptyCount + " empty)", HOT, () -> setStart(fe + 1)));
             c.add(blank());
         }
         c.add(new TermView.Row().add("   CH NAME       RX MHZ   OFFSET", DIM).noPress());
         c.add(new TermView.Row().add(rep('─', W), FRAME).noPress());
         int replaced = 0;
         for (Channel ch : list) {
-            int num = ch.id + 1;
+            int num = ch.id + 1, shown = chNo(ch.id);
             boolean inRange = taking.contains(ch.id);
             if (inRange && !ch.isEmpty()) replaced++;
             if (ch.fixedFreq) {
-                TermView.Row lk = new TermView.Row().add("   ", DIM).add(String.format(Locale.US, "%02d ", num), DIM)
+                TermView.Row lk = new TermView.Row().add("   ", DIM).add(String.format(Locale.US, "%02d ", shown), DIM)
                         .add(pad(ch.name().isEmpty() ? Channel.mhz(ch.rxHz) : ch.name(), 10) + " (locked)", DIM, false);
-                lk.tap = col -> showMessage("CH " + num + " is locked by the radio and gets skipped", DIM);
+                lk.tap = col -> showMessage("CH " + shown + " is locked by the radio and gets skipped", DIM);
                 lk.pressTok = DIM;
                 c.add(lk);
                 continue;
             }
             String mark = !inRange ? "   " : ch.isEmpty() ? " » " : " ! ";
             TermView.Row r = new TermView.Row().add(mark, ch.isEmpty() ? STN : ALERT, true)
-                    .add(String.format(Locale.US, "%02d ", num), inRange ? HOT : SEC0, inRange);
+                    .add(String.format(Locale.US, "%02d ", shown), inRange ? HOT : SEC0, inRange);
             if (ch.isEmpty()) {
                 r.add("(empty)", inRange ? STN : DIM, false);
             } else {
@@ -5685,12 +5709,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         c.add(blank());
         if (n > 0) {
             int fits = Math.min(n, taking.size());
-            String sum = "Starting at CH " + start + ": " + fits + " of " + n + " fit"
+            String sum = "Starting at CH " + chNo(start - 1) + ": " + fits + " of " + n + " fit"
                     + (replaced > 0 ? ", " + replaced + " channel" + (replaced == 1 ? "" : "s") + " replaced" : ", all into empty channels") + ".";
             para(c, sum, replaced > 0 ? ALERT : STN);
             c.add(blank());
         }
-        c.add(button("Use CH " + start + " and go back", HOT, this::onBackPressed));
+        c.add(button("Use CH " + chNo(start - 1) + " and go back", HOT, this::onBackPressed));
         c.add(blank());
         frame(rows, c);
     }
@@ -5698,7 +5722,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
     private void setStart(int ch) {
         prefs.edit().putInt(KEY_START, ch).apply();
         render(false);
-        showMessage("Start at CH " + ch + ". Tap another channel to change it, or BACK when done.", HOT);
+        showMessage("Start at CH " + chNo(ch - 1) + ". Tap another channel to change it, or BACK when done.", HOT);
     }
 
     private void pickGroup(String info) {
@@ -5710,9 +5734,12 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         String[] items = new String[di.regionCount];
         for (int g = 0; g < items.length; g++) items[g] = "Group " + (g + 1)
                 + (groupLabel(g).length() > 3 ? "  " + groupLabel(g).substring(3) : "");
-        menuDialog("PICK A GROUP", info, items, curGroup(), "CANCEL", which -> {
+        boolean mini = link.mini() != null;
+        if (mini) for (int g = 0; g < items.length; g++) items[g] = "Channels " + MiniRadio.label(g);
+        menuDialog(mini ? "PICK CHANNELS" : "PICK A GROUP", info, items, curGroup(), "CANCEL", which -> {
             if (which == curGroup()) return;
-            confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
+            if (mini) switchGroup(which);
+            else confirm("Switch the radio to " + groupLabel(which) + "? It reads that group so you can see what gets replaced.",
                     () -> switchGroup(which));
         });
     }
@@ -5728,7 +5755,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         final List<Integer> ids = new ArrayList<>(slots.subList(0, n));
         int oob = 0;
         for (int i = 0; i < n; i++) if (txOutOfBand(list.get(i))) oob++;
-        String range = "CH " + (ids.get(0) + 1) + (n > 1 ? "-" + (ids.get(n - 1) + 1) : "");
+        String range = "CH " + chNo(ids.get(0)) + (n > 1 ? "-" + chNo(ids.get(n - 1)) : "");
         confirm("Write " + n + " repeater" + (n == 1 ? "" : "s") + " into " + range
                         + (curGroup() >= 0 ? " of " + groupLabel(curGroup()) : "") + "? Those channels are overwritten."
                         + (oob > 0 ? "\n\n" + oob + " of them transmit outside the ham bands (marked !)." : ""),
@@ -5754,16 +5781,16 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                                 for (Channel x : channels) if (x.id == id) base = x.copy();
                             }
                             if (base == null) {
-                                showMessage("Channel " + (id + 1) + " wasn't read; stopped.", ALERT);
+                                showMessage("Channel " + chNo(id) + " wasn't read; stopped.", ALERT);
                                 return;
                             }
                             if (base.fixedFreq) continue;          // locked by the radio
                             String nm = nameFor(r);
                             base.program(r, nm, power, tsql, rxOnlyFor(r));
-                            setBusy("Writing CH " + (id + 1) + " " + nm + " (" + (i + 1) + "/" + n + ")...");
+                            setBusy("Writing CH " + chNo(id) + " " + nm + " (" + (i + 1) + "/" + n + ")...");
                             if (!writeAndVerify(base.encode())) {
                                 unmark(written);
-                                showMessage("Stopped at channel " + (id + 1) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
+                                showMessage("Stopped at channel " + chNo(id) + (lastVerifyProblem.isEmpty() ? "" : " (" + lastVerifyProblem + ")")
                                         + ". The ones before it were written and unmarked. Check the log.", ALERT);
                                 return;
                             }
@@ -6271,7 +6298,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
         }
         boolean existing = !f.id.isEmpty();
         pageHeader(rows, imgs, existing ? "EDIT REPEATER" : "ADD REPEATER",
-                formSlot >= 0 ? "Saved to My repeaters + CH " + (formSlot + 1) : "Tap a line to fill it in");
+                formSlot >= 0 ? "Saved to My repeaters + CH " + chNo(formSlot) : "Tap a line to fill it in");
         List<TermView.Row> c = new ArrayList<>();
         c.add(blank());
         c.add(formRow("Call / name", f.call.isEmpty() ? "tap to set" : f.call, f.call.isEmpty() ? DIM : HOT, () ->

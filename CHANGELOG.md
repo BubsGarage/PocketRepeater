@@ -1,3 +1,12 @@
+## PocketRepeater 1.10.1
+
+- UV-5R Mini and UV-5G Mini: all 999 channels, not just 1-255
+  - The app shows them in four parts, like a UV-Pro's channel groups: 1-255, 256-510, 511-765 and 766-999
+    (RADIO > Channel groups). Pick a part to see, edit, push repeaters into or rearrange those channels
+  - Channel numbers are the radio's own: CH 300 is channel 300 on the radio
+  - Nothing changes on the radio when you switch parts: it still has all 999 in one list
+  - Backups are saved per part. An older Mini backup counts as channels 1-255, and restoring it into another part warns first
+
 ## PocketRepeater 1.10.0
 
 - Favorite repeaters

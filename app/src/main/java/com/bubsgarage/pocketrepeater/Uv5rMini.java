@@ -268,7 +268,7 @@ final class Uv5rMini {
     }
 
     /** A GET_DEV_INFO reply body: no groups, no medium power, the given channel count. */
-    static byte[] devInfoBody(int channels, boolean gmrs) {
+    static byte[] devInfoBody(int channels, int groups, boolean gmrs) {
         Bits.Writer w = new Bits.Writer();
         w.write(0, 8);                 // status OK
         w.write(0, 8);                 // vendor
@@ -276,7 +276,7 @@ final class Uv5rMini {
         w.write(0, 8);                 // hw
         w.write(0, 16);                // fw
         w.bool(true).bool(false).bool(false).bool(false).bool(false).bool(false);
-        w.write(0, 6);                 // channel groups
+        w.write(groups, 6);            // channel groups
         w.bool(true).bool(gmrs).bool(true).bool(false);
         w.write(channels, 8);
         w.write(0, 4);
