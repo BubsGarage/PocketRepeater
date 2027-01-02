@@ -1,3 +1,11 @@
+## PocketRepeater 1.10.2
+
+- UV-5R Mini: RADIO > Channels now says which channels it's showing (1-255 of 999) and has the four parts right there
+  to tap: 1-255, 256-510, 511-765, 766-999
+- Marine channels (RADIO > Channels > Add ready-made channels) go in with transmit on, at low power, instead of receive only
+  - 15 (receive only by the rules) and the Coast Guard and government channels (21A, 23A, 81A, 82A, 83A) stay receive only
+  - The duplex channels (20, 24-28, 84-86) transmit on the ship side, 4.6 MHz below, from the Coast Guard's table
+
 ## PocketRepeater 1.10.1
 
 - UV-5R Mini and UV-5G Mini: all 999 channels, not just 1-255

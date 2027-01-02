@@ -69,8 +69,10 @@ final class StandardChannels {
         l.add(new Group("Ham calling", "The national FM calling frequencies your radio can tune.", calling(), false));
         l.add(new Group("MURS", "The five MURS channels, transmit on at high power. 1-3 are narrow. "
                 + "The FCC's MURS limit is 2 watts: Edit has Low.", murs(), false));
-        l.add(new Group("Marine: common", "The marine channels boaters use most. Receive only.", marineCommon(), false));
-        l.add(new Group("Marine: the rest", "The other marine voice channels. Receive only.", marineRest(), false));
+        l.add(new Group("Marine: common", "The marine channels boaters use most. Transmit is on, at low power.", marineCommon(), false));
+        l.add(new Group("Marine: the rest", "The other marine voice channels. Transmit is on at low power, except "
+                + "15 and the Coast Guard and government channels, which are receive only. The marine operator "
+                + "channels transmit on the ship side.", marineRest(), false));
         l.add(new Group("FRS/GMRS 1-22", "Simplex. 8-14 go in narrow at low power (half a watt is the limit there).", simplex(), true));
         l.add(new Group("GMRS repeaters 15R-22R", "Transmit is 5 MHz up. They have no tone: add it with Edit.", repeaters(), true));
         String how = "From AMSAT's list of " + SAT_LIST_DATE + ". Each satellite has " + SAT_STEPS + " channels for the Doppler "
@@ -202,11 +204,27 @@ final class StandardChannels {
         return marine(REST);
     }
 
+    /** Receive only: 15 by the rules (EPIRBs), the rest are for the Coast Guard or the U.S. government. */
+    static final java.util.Set<String> MARINE_LISTEN = new java.util.HashSet<>(java.util.Arrays.asList(
+            "15", "21A", "23A", "81A", "82A", "83A"));
+
+    /** The duplex channels: what a ship transmits on, in kHz (the Coast Guard's table). */
+    private static final java.util.Map<String, Integer> MARINE_SHIP_TX = new java.util.HashMap<>();
+
+    static {
+        Object[][] d = {{"20", 157_000}, {"24", 157_200}, {"25", 157_250}, {"26", 157_300}, {"27", 157_350},
+                {"28", 157_400}, {"84", 157_225}, {"85", 157_275}, {"86", 157_325}};
+        for (Object[] x : d) MARINE_SHIP_TX.put((String) x[0], (Integer) x[1]);
+    }
+
     private static List<Ch> marine(Object[][] t) {
         List<Ch> l = new ArrayList<>();
         for (Object[] r : t) {
-            long hz = (Integer) r[1] * 1000L;
-            l.add(new Ch("MAR " + r[0], hz, hz, true, "L", true, (String) r[2]));
+            String n = (String) r[0];
+            long rx = (Integer) r[1] * 1000L;
+            Integer ship = MARINE_SHIP_TX.get(n);
+            long tx = ship == null ? rx : ship * 1000L;
+            l.add(new Ch("MAR " + n, rx, tx, true, "L", MARINE_LISTEN.contains(n), (String) r[2]));
         }
         return l;
     }

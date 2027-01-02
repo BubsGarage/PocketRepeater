@@ -87,6 +87,21 @@ public class StandardChannelsTest {
             assertNotNull(r, c);
             assertEquals(r, new java.math.BigDecimal(r.split(" ")[1]).movePointRight(6).longValueExact(), c.rxHz);
         }
+        // transmit is on, except 15 (receive only) and the Coast Guard / government channels
+        for (String n : new String[]{"15", "21A", "23A", "81A", "82A", "83A"}) assertTrue(n, m.get("MAR " + n).rxOnly);
+        assertFalse(m.get("MAR 16").rxOnly);
+        assertEquals(156_800_000L, m.get("MAR 16").txHz);
+        assertFalse(m.get("MAR 22A").rxOnly);
+        assertEquals("L", m.get("MAR 16").power);
+        // duplex: the ship transmits 4.6 MHz below what it hears
+        String ship = "20 157.000,24 157.200,25 157.250,26 157.300,27 157.350,28 157.400,84 157.225,85 157.275,86 157.325";
+        for (String r : ship.split(",")) {
+            StandardChannels.Ch c = m.get("MAR " + r.split(" ")[0]);
+            assertFalse(r, c.rxOnly);
+            assertEquals(r, new java.math.BigDecimal(r.split(" ")[1]).movePointRight(6).longValueExact(), c.txHz);
+            assertEquals(r, 4_600_000L, c.rxHz - c.txHz);
+        }
+        assertEquals(157_375_000L, m.get("MAR 87").txHz);    // simplex
     }
 
     /** arrl.org/band-plan; 223.500 from ARRL's VHF Field Day guide */
@@ -105,11 +120,11 @@ public class StandardChannelsTest {
     public void everySetFitsAChannel() {
         for (StandardChannels.Group g : StandardChannels.all()) {
             byName(g.channels);
-            boolean listen = g.title.startsWith("NOAA") || g.title.startsWith("Marine");
+            boolean listen = g.title.startsWith("NOAA");
             assertTrue(g.title, g.channels.size() <= 30);
             for (StandardChannels.Ch c : g.channels) {
                 assertTrue(c.name, Repeater.validName(c.name));
-                if (!c.name.equals("ISS VOICE")) assertEquals(c.name, listen, c.rxOnly);
+                if (!c.name.equals("ISS VOICE") && !g.title.startsWith("Marine")) assertEquals(c.name, listen, c.rxOnly);
                 listen = c.rxOnly;
                 Channel ch = new Channel();
                 ch.programFull(c.name, c.rxHz, c.txHz, c.txTone, c.rxTone, c.wide, c.power, true, c.rxOnly, false);

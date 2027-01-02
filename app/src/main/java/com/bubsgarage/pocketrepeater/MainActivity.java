@@ -1294,8 +1294,30 @@ public class MainActivity extends Activity implements RadioLink.Listener {
             c.add(button("Connect radio", HOT, () -> go("radio")));
         } else {
             if (!editing) {
+                MiniRadio mv = link == null ? null : link.mini();
+                if (mv != null) {                // the Mini's 999 channels, a part at a time: make it obvious
+                    para(c, "Showing CH " + MiniRadio.label(mv.group()) + " of 999. Tap a part to see it:", SUB);
+                    TermView.Row pr = new TermView.Row().add(" ", DIM);
+                    final int[] starts = new int[MiniRadio.GROUPS];
+                    int col = 3;
+                    for (int gi = 0; gi < MiniRadio.GROUPS; gi++) {
+                        String t = "[" + MiniRadio.label(gi) + "]";
+                        starts[gi] = col;
+                        pr.add(t + (gi < MiniRadio.GROUPS - 1 ? " " : ""), gi == mv.group() ? HOT : SEC0, gi == mv.group());
+                        col += t.length() + 1;
+                    }
+                    pr.tap = x -> {
+                        for (int gi = MiniRadio.GROUPS - 1; gi >= 0; gi--) if (x >= starts[gi]) {
+                            switchGroup(gi);
+                            return;
+                        }
+                    };
+                    pr.pressTok = SEC0;
+                    c.add(pr);
+                    c.add(blank());
+                }
                 c.add(button("Rearrange / edit channels", HOT, this::startEdit));
-                if (hasGroups()) c.add(button("Channel groups", SEC0, () -> go("groups")));
+                if (hasGroups() && mv == null) c.add(button("Channel groups", SEC0, () -> go("groups")));
                 c.add(button("Add ready-made channels", SEC0, () -> go("sets")));
                 c.add(button("Import a CHIRP CSV", SEC0, this::pickChirp));
                 c.add(button("Read radio again", SEC0, this::readRadio));
@@ -7168,7 +7190,7 @@ public class MainActivity extends Activity implements RadioLink.Listener {
                         "- REARRANGE: RADIO > Channels > Rearrange. Tap ▲ ▼ to move a channel, or its name to move it further, swap, rename or clear it. Then write: only changed channels are written.",
                         "- NAMES: on the Push page, Names picks callsign, AUTO (town + band, like ESCNDDO 2M or SMARCOS 70) or no name. A name you type for a repeater always wins.",
                         "- READY-MADE: RADIO > Channels > Add ready-made channels has NOAA weather, ham calling, MURS, marine, FRS/GMRS and FM satellites. Take a whole set or tick single channels. They go in the first empty slots of the group you pick; ones already in the radio are skipped.",
-                        "- Weather and marine are receive only. MURS goes in with transmit on at high power; the FCC's MURS limit is 2 watts, so set Low with Edit to stay under it.",
+                        "- Weather is receive only. Marine goes in with transmit on at low power (except 15 and the Coast Guard and government channels); the marine operator channels 20, 24-28 and 84-86 transmit on the ship side. MURS goes in with transmit on at high power; the FCC's MURS limit is 2 watts, so set Low with Edit to stay under it.",
                         "- CHIRP: RADIO > Channels > Import a CHIRP CSV shows every channel in the file before anything is written. Tap a name to rename it or turn its transmit off. What the radio can't use is listed at the end, with the reason.",
                         "- In a CHIRP import, ! means it would transmit outside the ham bands. Power goes to the nearest of high, medium or low, and long names are shortened to 10 characters.",
                         "- REPEATS: Look for repeats in all groups reads the other groups too, then comes back. Without it, only the group you're on is checked.",
